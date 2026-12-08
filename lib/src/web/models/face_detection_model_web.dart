@@ -4,36 +4,38 @@ import 'dart:js_interop';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
-import 'package:flutter_litert/flutter_litert.dart' hide Detection;
-import 'package:flutter_litert/src/web/litertjs_interpreter.dart'
-    show LiteRtInterpreter;
+import 'package:flutter_litert/flutter_litert.dart'
+    hide Detection, resolveWebAccelerator, logCompileFallback;
 import 'package:web/web.dart' as web;
 
 import '../../shared/face_geometry.dart' show computeFaceAlignment;
 import '../../shared/face_model_config.dart';
 import '../../shared/face_types.dart';
+import '../detection_decode.dart';
 import '../../shared/model_bytes_loader.dart';
-import '../../util/web_image_utils.dart';
+import '../../shared/model_bytes_source.dart';
+import 'web_model_runner.dart';
 
-/// Web BlazeFace runner. Auto-prefers WebGPU on the LiteRT.js path and
-/// otherwise falls back to WASM SIMD.
+/// Web BlazeFace runner. Runs on the LiteRT.js interpreter or a LiteRT Next
+/// `CompiledModel`; auto-prefers WebGPU and otherwise falls back to WASM SIMD.
 class FaceDetectionModelWeb {
-  LiteRtInterpreter? _liteRtItp;
+  WebModelRunner? _runner;
 
   String? _activeAccelerator;
 
   /// The accelerator that compiled this model (`'webgpu'` / `'wasm'`),
   /// or null before [initialize] completes.
-  String? get activeAccelerator =>
-      _liteRtItp != null ? _activeAccelerator : null;
+  String? get activeAccelerator => _runner != null ? _activeAccelerator : null;
 
   Float32List? _boxesOut;
   Float32List? _scoresOut;
   late int _inW;
   late int _inH;
   late List<List<double>> _anchors;
-  late List<int> _boxesShape;
-  late List<int> _scoresShape;
+  // BlazeFace output geometry, derived from output element counts at init:
+  // boxes tensor is [1, _n, _k], scores is [1, _n, 1].
+  int _n = 0;
+  int _k = 0;
   int _boxesIdx = 0;
   int _scoresIdx = 1;
 
@@ -50,7 +52,7 @@ class FaceDetectionModelWeb {
 
   Future<void> initialize(
     FaceDetectionModel model, {
-    String liteRtAccelerator = 'auto',
+    WebRunnerConfig config = const WebRunnerConfig(),
     ModelBytesLoader? loadModelBytes,
   }) async {
     if (_initialized) await dispose();
@@ -61,65 +63,49 @@ class FaceDetectionModelWeb {
     _inH = opts.inputSizeHeight;
     _anchors = generateAnchors(opts);
 
-    final String fileName = faceDetectionModelFile(model);
-    final Uint8List bytes;
-    if (loadModelBytes != null) {
-      bytes = await loadModelBytes(fileName);
-    } else {
-      final ByteData raw = await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/$fileName',
-      );
-      bytes = raw.buffer.asUint8List();
-    }
-
-    final String resolved = liteRtAccelerator == 'auto'
-        ? 'webgpu'
-        : liteRtAccelerator;
-    _liteRtItp = await LiteRtInterpreter.fromBytes(
-      bytes,
-      accelerator: resolved,
+    final Uint8List bytes = await loadModelBytesOrAsset(
+      faceDetectionModelFile(model),
+      loadModelBytes,
     );
-    _activeAccelerator = resolved;
 
-    final outs = _liteRtItp!.getOutputTensors();
-    int boxesIdx = -1;
-    int scoresIdx = -1;
-    int boxesElems = 0;
-    int scoresElems = 0;
-    List<int>? boxesShape;
-    List<int>? scoresShape;
-    for (int i = 0; i < outs.length; i++) {
-      final shape = List<int>.from(outs[i].shape);
-      int n = 1;
-      for (final d in shape) {
-        n *= d;
-      }
-      // BlazeFace: boxes tensor has shape [1, N, K] where K >= 16
-      // (xc,yc,w,h + 6 keypoints * 2). Scores shape is [1, N] or [1, N, 1].
-      final last = shape.last;
-      if (last >= 16 && last % 2 == 0) {
-        boxesIdx = i;
-        boxesElems = n;
-        boxesShape = shape;
-      } else if (last == 1 || shape.length == 2) {
-        scoresIdx = i;
-        scoresElems = n;
-        scoresShape = shape;
-      }
-    }
-    if (boxesIdx < 0 ||
-        scoresIdx < 0 ||
-        boxesShape == null ||
-        scoresShape == null) {
+    final runner = await WebModelRunner.create(
+      bytes,
+      config: config,
+      modelLabel: 'BlazeFace',
+    );
+    _runner = runner;
+    _activeAccelerator = runner.activeAccelerator;
+
+    // BlazeFace has two outputs: boxes [1, N, K>=16] and scores [1, N, 1].
+    // CompiledModel exposes byte sizes only, so identify them by element
+    // count: boxes has the larger count (N*K), scores the smaller (N).
+    final List<int> counts = runner.outputElementCounts;
+    if (counts.length < 2) {
       throw StateError(
-        'BlazeFace outputs do not match expected shapes. Got '
-        '${[for (final t in outs) t.shape]}',
+        'BlazeFace must have at least 2 outputs; got ${counts.length}.',
+      );
+    }
+    int boxesIdx = 0;
+    for (int i = 1; i < counts.length; i++) {
+      if (counts[i] > counts[boxesIdx]) boxesIdx = i;
+    }
+    int scoresIdx = boxesIdx == 0 ? 1 : 0;
+    for (int i = 0; i < counts.length; i++) {
+      if (i != boxesIdx && counts[i] < counts[scoresIdx]) scoresIdx = i;
+    }
+    final int boxesElems = counts[boxesIdx];
+    final int scoresElems = counts[scoresIdx];
+    if (scoresElems <= 0 ||
+        boxesElems % scoresElems != 0 ||
+        boxesElems ~/ scoresElems < 16) {
+      throw StateError(
+        'BlazeFace outputs do not match expected geometry. Counts: $counts',
       );
     }
     _boxesIdx = boxesIdx;
     _scoresIdx = scoresIdx;
-    _boxesShape = boxesShape;
-    _scoresShape = scoresShape;
+    _n = scoresElems;
+    _k = boxesElems ~/ scoresElems;
     _boxesOut = Float32List(boxesElems);
     _scoresOut = Float32List(scoresElems);
 
@@ -133,8 +119,8 @@ class FaceDetectionModelWeb {
   }
 
   Future<void> dispose() async {
-    _liteRtItp?.close();
-    _liteRtItp = null;
+    _runner?.close();
+    _runner = null;
     _activeAccelerator = null;
     _boxesOut = null;
     _scoresOut = null;
@@ -188,63 +174,26 @@ class FaceDetectionModelWeb {
     final Float32List input = _inputBuffer!;
     rgbaToSignedRgbFloat32(Uint8List.view(rgba.buffer), input);
 
-    await _liteRtItp!.runForMultipleInputs(
-      <Object>[input],
-      <int, Object>{_boxesIdx: _boxesOut!, _scoresIdx: _scoresOut!},
+    await _runner!.run(
+      <Float32List>[input],
+      <int, Float32List>{_boxesIdx: _boxesOut!, _scoresIdx: _scoresOut!},
     );
 
-    // Decode candidate scores.
-    final raw = _scoresOut!;
-    final int n = _scoresShape[1];
-    final List<int> candIndices = <int>[];
-    final List<double> candScores = <double>[];
-    for (int i = 0; i < n; i++) {
-      final double s = sigmoidClipped(raw[i], limit: kRawScoreLimit);
-      if (s >= kMinScore) {
-        candIndices.add(i);
-        candScores.add(s);
-      }
-    }
-    if (candIndices.isEmpty) return const <Detection>[];
-
-    // Decode bounding boxes for those indices.
-    final Float32List boxesRaw = _boxesOut!;
-    final int k = _boxesShape[2];
-    final double scale = _inH.toDouble();
-    final List<({RectF box, List<double> kp})> decoded =
-        <({RectF box, List<double> kp})>[];
-    final Float32List tmp = Float32List(k);
-    for (final int i in candIndices) {
-      final int base = i * k;
-      for (int j = 0; j < k; j++) {
-        tmp[j] = boxesRaw[base + j] / scale;
-      }
-      final double ax = _anchors[i][0];
-      final double ay = _anchors[i][1];
-      tmp[0] += ax;
-      tmp[1] += ay;
-      for (int j = 4; j < k; j += 2) {
-        tmp[j] += ax;
-        tmp[j + 1] += ay;
-      }
-      final double xc = tmp[0], yc = tmp[1], w = tmp[2], h = tmp[3];
-      if (w <= 0 || h <= 0) continue;
-      final double xmin = xc - w * 0.5;
-      final double ymin = yc - h * 0.5;
-      final double xmax = xc + w * 0.5;
-      final double ymax = yc + h * 0.5;
-      final List<double> kp = <double>[];
-      for (int j = 4; j < k; j += 2) {
-        kp.add(tmp[j]);
-        kp.add(tmp[j + 1]);
-      }
-      decoded.add((box: RectF(xmin, ymin, xmax, ymax), kp: kp));
-    }
+    // Decode candidates (scores paired with their boxes; degenerate boxes
+    // skipped safely). Pure Dart, unit-tested on the host VM.
+    final List<DecodedCandidate> decoded = decodeBlazeFaceCandidates(
+      scoresRaw: _scoresOut!,
+      boxesRaw: _boxesOut!,
+      anchors: _anchors,
+      anchorCount: _n,
+      valuesPerBox: _k,
+      scale: _inH.toDouble(),
+    );
     if (decoded.isEmpty) return const <Detection>[];
 
     // Sort by score and run weighted NMS in flutter_litert.
     final List<int> order = List<int>.generate(decoded.length, (i) => i)
-      ..sort((a, b) => candScores[b].compareTo(candScores[a]));
+      ..sort((a, b) => decoded[b].score.compareTo(decoded[a].score));
 
     final List<List<double>> sortedBoxes = <List<double>>[
       for (final i in order)
@@ -256,10 +205,10 @@ class FaceDetectionModelWeb {
         ],
     ];
     final List<double> sortedScores = <double>[
-      for (final i in order) candScores[i],
+      for (final i in order) decoded[i].score,
     ];
     final List<List<double>> sortedKps = <List<double>>[
-      for (final i in order) decoded[i].kp,
+      for (final i in order) decoded[i].keypointsXY,
     ];
 
     final results = weightedNms(

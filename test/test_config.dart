@@ -1,7 +1,9 @@
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart' show Size;
-import 'package:face_detection_tflite/face_detection_tflite.dart' show Point;
+import 'package:face_detection_tflite/src/native/face_native_lib.dart'
+    show Point;
 
 /// Global test setup and configuration for face_detection_tflite tests.
 ///

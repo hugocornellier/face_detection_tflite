@@ -106,6 +106,93 @@ Rect boundsOf(Iterable<Offset> pts) {
   return Rect.fromLTRB(minX, minY, maxX, maxY);
 }
 
+/// Builds the compact per-face info text drawn by [drawFaceInfoLabel]:
+/// detection confidence (plus mesh confidence when available) on the first
+/// line, head pose Euler angles on the second. In fast mode (no mesh) only
+/// roll is shown, since pitch/yaw are not estimated there.
+///
+/// When [showClassification] is true and the face carries blendshape scores
+/// (full mode), a third line shows the smile and per-eye open probabilities.
+String faceInfoLabelText(Face face, {bool showClassification = false}) {
+  final StringBuffer buf = StringBuffer(
+    'score ${face.score.toStringAsFixed(2)}',
+  );
+  final double? meshScore = face.meshScore;
+  if (meshScore != null) {
+    buf.write('  mesh ${meshScore.toStringAsFixed(2)}');
+  }
+  final HeadEulerAngles? angles = face.headEulerAngles;
+  if (angles != null) {
+    buf.write('\n');
+    if (face.mesh != null) {
+      buf
+        ..write('P ${angles.x.toStringAsFixed(0)}°  ')
+        ..write('Y ${angles.y.toStringAsFixed(0)}°  ')
+        ..write('R ${angles.z.toStringAsFixed(0)}°');
+    } else {
+      buf.write('R ${angles.z.toStringAsFixed(0)}°');
+    }
+  }
+  if (showClassification) {
+    final double? smile = face.smilingProbability;
+    if (smile != null) {
+      buf
+        ..write('\nsmile ${smile.toStringAsFixed(2)}  ')
+        ..write('eyeL ${face.leftEyeOpenProbability!.toStringAsFixed(2)}  ')
+        ..write('eyeR ${face.rightEyeOpenProbability!.toStringAsFixed(2)}');
+    }
+  }
+  return buf.toString();
+}
+
+/// Draws [faceInfoLabelText] for [face] as a translucent card anchored just
+/// above [faceRect] (falling back to inside its top edge when there is no
+/// room), clamped to [canvasSize].
+void drawFaceInfoLabel(
+  Canvas canvas,
+  Size canvasSize,
+  Face face,
+  Rect faceRect, {
+  bool showClassification = false,
+}) {
+  final TextPainter tp = TextPainter(
+    text: TextSpan(
+      text: faceInfoLabelText(face, showClassification: showClassification),
+      style: const TextStyle(
+        color: Colors.white,
+        fontSize: 11,
+        height: 1.35,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
+    textDirection: TextDirection.ltr,
+  )..layout();
+
+  const double padH = 6;
+  const double padV = 4;
+  const double gap = 4;
+  final double boxW = tp.width + padH * 2;
+  final double boxH = tp.height + padV * 2;
+
+  double left = faceRect.left;
+  double top = faceRect.top - gap - boxH;
+  if (top < 0) top = faceRect.top + gap;
+  if (left + boxW > canvasSize.width) left = canvasSize.width - boxW;
+  if (left < 0) left = 0;
+  if (top + boxH > canvasSize.height) {
+    top = math.max(0, canvasSize.height - boxH);
+  }
+
+  canvas.drawRRect(
+    RRect.fromRectAndRadius(
+      Rect.fromLTWH(left, top, boxW, boxH),
+      const Radius.circular(4),
+    ),
+    Paint()..color = const Color(0xB3000000),
+  );
+  tp.paint(canvas, Offset(left + padH, top + padV));
+}
+
 class DetectionsPainter extends CustomPainter {
   final List<Face> faces;
   final Rect imageRectOnCanvas;
@@ -117,6 +204,14 @@ class DetectionsPainter extends CustomPainter {
   final bool showIrises;
   final bool showEyeContours;
   final bool showEyeMesh;
+
+  /// When true, draws a per-face info card with detection/mesh confidence and
+  /// head pose Euler angles (see [faceInfoLabelText]).
+  final bool showPoseAndScores;
+
+  /// Whether to append smile / eye-open probabilities to the per-face info
+  /// card (full mode only). Opt-in; independent of [showPoseAndScores].
+  final bool showClassification;
   final Color boundingBoxColor;
   final Color landmarkColor;
   final Color meshColor;
@@ -139,6 +234,8 @@ class DetectionsPainter extends CustomPainter {
     required this.showIrises,
     required this.showEyeContours,
     required this.showEyeMesh,
+    this.showPoseAndScores = false,
+    this.showClassification = false,
     required this.boundingBoxColor,
     required this.landmarkColor,
     required this.meshColor,
@@ -193,6 +290,23 @@ class DetectionsPainter extends CustomPainter {
           oy + boundingBox.bottomRight.y * scaleY,
         );
         canvas.drawRect(rect, boxPaint);
+      }
+
+      if (showPoseAndScores || showClassification) {
+        final BoundingBox bb = face.boundingBox;
+        final ui.Rect faceRect = Rect.fromLTRB(
+          ox + bb.topLeft.x * scaleX,
+          oy + bb.topLeft.y * scaleY,
+          ox + bb.bottomRight.x * scaleX,
+          oy + bb.bottomRight.y * scaleY,
+        );
+        drawFaceInfoLabel(
+          canvas,
+          size,
+          face,
+          faceRect,
+          showClassification: showClassification,
+        );
       }
 
       if (showLandmarks) {
@@ -353,6 +467,8 @@ class DetectionsPainter extends CustomPainter {
         old.showIrises != showIrises ||
         old.showEyeContours != showEyeContours ||
         old.showEyeMesh != showEyeMesh ||
+        old.showPoseAndScores != showPoseAndScores ||
+        old.showClassification != showClassification ||
         old.boundingBoxColor != boundingBoxColor ||
         old.landmarkColor != landmarkColor ||
         old.meshColor != meshColor ||
@@ -377,6 +493,14 @@ class CameraDetectionPainter extends CustomPainter {
   final bool isFrontCamera;
   final bool mirrorHorizontally;
 
+  /// When true, draws a per-face info card with detection/mesh confidence and
+  /// head pose Euler angles (see [faceInfoLabelText]).
+  final bool showPoseAndScores;
+
+  /// Whether to append smile / eye-open probabilities to the per-face info
+  /// card (full mode only). Opt-in; independent of [showPoseAndScores].
+  final bool showClassification;
+
   CameraDetectionPainter({
     required this.faces,
     required this.imageSize,
@@ -387,6 +511,8 @@ class CameraDetectionPainter extends CustomPainter {
     required this.deviceOrientation,
     required this.isFrontCamera,
     required this.mirrorHorizontally,
+    this.showPoseAndScores = false,
+    this.showClassification = false,
   });
 
   @override
@@ -419,38 +545,18 @@ class CameraDetectionPainter extends CustomPainter {
     final double displayWidth = size.width;
     final double displayHeight = size.height;
 
-    final double sourceWidth = imageSize.width;
-    final double sourceHeight = imageSize.height;
-
-    final double sourceAspectRatio = sourceWidth / sourceHeight;
-    final double viewportAspectRatio = displayWidth / displayHeight;
-
-    final double scale;
-    double offsetX = 0;
-    double offsetY = 0;
-
-    if (sourceAspectRatio > viewportAspectRatio) {
-      scale = displayHeight / sourceHeight;
-      offsetX = (displayWidth - sourceWidth * scale) / 2;
-    } else {
-      scale = displayWidth / sourceWidth;
-      offsetY = (displayHeight - sourceHeight * scale) / 2;
-    }
-
-    Offset transformPoint(double x, double y) {
-      if (mirrorHorizontally) {
-        x = sourceWidth - x;
-      }
-      return Offset(x * scale + offsetX, y * scale + offsetY);
-    }
+    final t = CoverFitTransform.cover(
+      sourceWidth: imageSize.width,
+      sourceHeight: imageSize.height,
+      viewWidth: displayWidth,
+      viewHeight: displayHeight,
+      mirror: mirrorHorizontally,
+    );
 
     for (final face in faces) {
       final boundingBox = face.boundingBox;
-      final p1 = transformPoint(boundingBox.topLeft.x, boundingBox.topLeft.y);
-      final p2 = transformPoint(
-        boundingBox.bottomRight.x,
-        boundingBox.bottomRight.y,
-      );
+      final p1 = t.map(boundingBox.topLeft.x, boundingBox.topLeft.y);
+      final p2 = t.map(boundingBox.bottomRight.x, boundingBox.bottomRight.y);
 
       final rect = Rect.fromLTRB(
         math.min(p1.dx, p2.dx),
@@ -460,8 +566,18 @@ class CameraDetectionPainter extends CustomPainter {
       );
       canvas.drawRect(rect, boxPaint);
 
+      if (showPoseAndScores || showClassification) {
+        drawFaceInfoLabel(
+          canvas,
+          size,
+          face,
+          rect,
+          showClassification: showClassification,
+        );
+      }
+
       for (final landmark in face.landmarks.values) {
-        final transformed = transformPoint(landmark.x, landmark.y);
+        final transformed = t.map(landmark.x, landmark.y);
         canvas.drawCircle(transformed, 4.0, landmarkPaint);
       }
 
@@ -474,7 +590,7 @@ class CameraDetectionPainter extends CustomPainter {
           final double radius = 1.25 + math.sqrt(imgArea) / 1000.0;
 
           for (final p in mesh) {
-            final transformed = transformPoint(p.x, p.y);
+            final transformed = t.map(p.x, p.y);
             canvas.drawCircle(transformed, radius, meshPaint);
           }
         }
@@ -490,7 +606,7 @@ class CameraDetectionPainter extends CustomPainter {
               [
                 iris.irisCenter,
                 ...iris.irisContour,
-              ].map((p) => transformPoint(p.x, p.y)),
+              ].map((p) => t.map(p.x, p.y)),
             );
             canvas.drawOval(oval, irisFill);
             canvas.drawOval(oval, irisStroke);
@@ -507,8 +623,8 @@ class CameraDetectionPainter extends CustomPainter {
                     connection[1] < eyelidContour.length) {
                   final p1 = eyelidContour[connection[0]];
                   final p2 = eyelidContour[connection[1]];
-                  final t1 = transformPoint(p1.x, p1.y);
-                  final t2 = transformPoint(p2.x, p2.y);
+                  final t1 = t.map(p1.x, p1.y);
+                  final t2 = t.map(p2.x, p2.y);
                   canvas.drawLine(t1, t2, eyeOutlinePaint);
                 }
               }
@@ -518,7 +634,7 @@ class CameraDetectionPainter extends CustomPainter {
                 ..style = PaintingStyle.fill;
 
               for (final p in iris.mesh) {
-                final transformed = transformPoint(p.x, p.y);
+                final transformed = t.map(p.x, p.y);
                 canvas.drawCircle(transformed, 0.8, eyeMeshPointPaint);
               }
             }
@@ -538,7 +654,9 @@ class CameraDetectionPainter extends CustomPainter {
         old.sensorOrientation != sensorOrientation ||
         old.deviceOrientation != deviceOrientation ||
         old.isFrontCamera != isFrontCamera ||
-        old.mirrorHorizontally != mirrorHorizontally;
+        old.mirrorHorizontally != mirrorHorizontally ||
+        old.showPoseAndScores != showPoseAndScores ||
+        old.showClassification != showClassification;
   }
 }
 
@@ -925,7 +1043,7 @@ class SegmentationMaskPainter extends CustomPainter {
 /// 5. A [CameraDetectionPainter] drawing bounding boxes, mesh, landmarks etc.
 ///    for the provided [faces] (only when [imageSize] is non-null).
 class FaceDetectionCameraOverlay extends StatelessWidget {
-  /// The camera preview widget (typically a [CameraPreview]).
+  /// The camera preview widget (typically a `CameraPreview`).
   final Widget cameraPreview;
 
   /// Aspect ratio of the raw camera frames (width / height). Used by the
@@ -987,6 +1105,14 @@ class FaceDetectionCameraOverlay extends StatelessWidget {
   /// [kSegmentationClassColors].
   final List<Color> segmentationClassColors;
 
+  /// When true, the detection painter draws a per-face info card with
+  /// detection/mesh confidence and head pose Euler angles.
+  final bool showPoseAndScores;
+
+  /// Whether to append smile / eye-open probabilities to the per-face info
+  /// card (full mode only). Opt-in; independent of [showPoseAndScores].
+  final bool showClassification;
+
   const FaceDetectionCameraOverlay({
     super.key,
     required this.cameraPreview,
@@ -1006,6 +1132,8 @@ class FaceDetectionCameraOverlay extends StatelessWidget {
     this.segmentationColor = const Color(0x8800FF00),
     this.segmentationShowAllClasses = false,
     this.segmentationClassColors = kSegmentationClassColors,
+    this.showPoseAndScores = false,
+    this.showClassification = false,
   });
 
   @override
@@ -1057,6 +1185,8 @@ class FaceDetectionCameraOverlay extends StatelessWidget {
                   deviceOrientation: deviceOrientation,
                   isFrontCamera: isFrontCamera,
                   mirrorHorizontally: mirrorHorizontally,
+                  showPoseAndScores: showPoseAndScores,
+                  showClassification: showClassification,
                 ),
               ),
           ],

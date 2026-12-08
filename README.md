@@ -12,19 +12,28 @@
 </p>
 
 Flutter implementation of Google's MediaPipe face and facial landmark detection models using LiteRT (formerly TensorFlow Lite).
-Runs 100% offline/on-device. Highly performant: full detection runs in ~35ms per face, with a fast mode around 27ms. All work on a background isolate so the UI thread is never blocked.
+Runs 100% offline/on-device. Highly performant: full detection runs in ~8ms per face, with a fast mode around 3.5ms. All work on a background isolate so the UI thread is never blocked.
 
 > **~5.5x faster than Google ML Kit** on equivalent face detection tasks ([benchmark source](example/integration_test/mlkit_benchmark_test.dart))<sup>[†](#mlkit-comparison-benchmark)</sup>
 
-| Face Mesh, Iris Detection, Eye Tracking | Multi-Face Detection |
-|---|---|
-| ![Face Mesh, Iris Detection, Eye Tracking](assets/screenshots/full-detection-ex1.png) | ![Multi-Face Detection](assets/screenshots/group-shot-bounding-box-ex1.png) |
+<p align="center">
+  <img src="assets/demos/mesh-iris-portrait.webp" alt="On-device 468-point face mesh with iris and eye tracking and head pose" width="760"><br>
+  <sub><i>468-point face mesh, iris + eye tracking and head pose, fully on-device</i></sub>
+</p>
+<p align="center">
+  <img src="assets/demos/detection-and-segmentation.webp" alt="Full detection (left) and 6-class segmentation (right) of the same clip, frame-locked" width="880"><br>
+  <sub><i>Full detection (left) and 6-class segmentation (right), same clip</i></sub>
+</p>
 
 ## Features
 
 - On-device face detection, runs fully offline
 - Face landmarks, bounding boxes & eye tracking (iris + 71-point eye mesh)
 - 468 point mesh with 3D depth information (x, y, z coordinates)
+- Head pose: pitch, yaw & roll Euler angles (ML Kit compatible conventions)
+- Face classification: smile probability + per-eye open probability (ML Kit compatible), plus all 52 MediaPipe blendshape coefficients
+- Optional temporal tracking: stable `trackingId` values across sequential video frames
+- Named face contours (ML Kit `FaceContourType` compatible): face oval, eyebrows, eyes, lips, nose and cheeks, derived from the mesh
 - Selfie segmentation: separate person from background, or use multiclass model for 6-class body part segmentation (hair, face, body, clothes, etc.)
 - Face recognition (embeddings): identify/compare faces across images
 - Truly cross-platform: compatible with Android, iOS, macOS, Windows, Linux and Web
@@ -81,9 +90,12 @@ All TFLite models are sourced from Google's [MediaPipe](https://mediapipe.dev/) 
 | Face Detection (full range sparse) | `face_detection_full_range_sparse.tflite` | [blazeface_full_range_sparse_model_card.pdf](doc/model_cards/blazeface_full_range_sparse_model_card.pdf) · [mediapipe.page.link/blazeface-back-sparse-mc](https://mediapipe.page.link/blazeface-back-sparse-mc) |
 | Face Mesh (468-point landmark) | `face_landmark.tflite` | [face_landmark_model_card.pdf](doc/model_cards/face_landmark_model_card.pdf) · [mediapipe.page.link/facemesh-mc](https://mediapipe.page.link/facemesh-mc) |
 | Iris Landmark (76-point) | `iris_landmark.tflite` | [iris_landmark_model_card.pdf](doc/model_cards/iris_landmark_model_card.pdf) · [mediapipe.page.link/iris-mc](https://mediapipe.page.link/iris-mc) |
+| Face Blendshapes (52-coefficient) | `face_blendshapes.tflite` | [blendshape_v2_model_card.pdf](doc/model_cards/blendshape_v2_model_card.pdf) · [official PDF](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20Blendshape%20V2.pdf) |
 | Selfie Segmentation | `selfie_segmenter.tflite`, `selfie_segmenter_landscape.tflite` | [selfie_segmentation_model_card.pdf](doc/model_cards/selfie_segmentation_model_card.pdf) · [mediapipe.page.link/selfiesegmentation-mc](https://mediapipe.page.link/selfiesegmentation-mc) |
 | Multiclass Segmentation | `selfie_multiclass.tflite` | [multiclass_segmentation_model_card.pdf](doc/model_cards/multiclass_segmentation_model_card.pdf) |
 | Face Embedding (192-dim) | `mobilefacenet.tflite` | [mobilefacenet_paper.pdf](doc/model_cards/mobilefacenet_paper.pdf) · [arXiv 1804.07573](https://arxiv.org/abs/1804.07573) |
+
+`face_blendshapes.tflite` (955,312 bytes, SHA-256 `4f36dded049db18d76048567439b2a7f58f1daabc00d78bfe8f3ad396a2d2082`) is extracted from Google's official `face_landmarker.task` float16 v1 bundle. All models are Apache 2.0 licensed.
 
 ### Loading models at runtime (smaller app binary)
 
@@ -167,6 +179,162 @@ print('Center: (${center.x}, ${center.y})');
 final List<Point> allCorners = boundingBox.corners;
 ```
 
+## Detection Score
+
+Each detected face carries a confidence score: how sure the detector is that the
+box actually contains a face.
+
+```dart
+final double score = face.score;
+
+print('Confidence: ${(score * 100).toStringAsFixed(1)}%');
+```
+
+Key things to know:
+
+- **Range is 0.0 to 1.0**, where higher means more confident.
+- **In practice you only ever see scores of 0.5 or higher.** Anything below 0.5
+  is filtered out internally and never returned, so 0.5 is effectively the floor.
+- It reflects only "is this a face", not the quality of the landmarks, mesh, or
+  any recognition/matching result.
+- It is not a calibrated probability. Treat it as a relative confidence value,
+  useful for ranking faces or applying your own stricter cutoff (for example,
+  keeping only faces above 0.9).
+
+```dart
+// Example: keep only high-confidence faces
+final strongFaces = faces.where((f) => f.score >= 0.9).toList();
+```
+
+### Mesh Score
+
+When a face mesh is computed (standard or full mode), the mesh model reports its
+own separate confidence that the aligned crop really is a face. Read it via
+`face.meshScore` (a convenience proxy for `face.mesh?.score`):
+
+```dart
+final double? meshScore = face.meshScore;
+if (meshScore != null) {
+  print('Mesh confidence: ${(meshScore * 100).toStringAsFixed(1)}%');
+}
+```
+
+- **Range is 0.0 to 1.0**, higher means more confident.
+- **Null in fast mode** (no mesh is computed) or if the model omits the output.
+- It is distinct from `face.score`: `face.score` comes from the detector, while
+  `meshScore` comes from the mesh model on the aligned crop. A low `meshScore`
+  can flag a crop the mesh model was unsure about (for example a bad alignment).
+- Like `face.score`, it reflects "is this a face", not lighting, blur, or pose,
+  so it is not a face-quality metric.
+- This is the signal behind the
+  [`minFacePresenceConfidence`](#minfacepresenceconfidence) gate, which drops
+  faces the mesh model does not confirm (MediaPipe's `min_face_presence_confidence`).
+
+## Detection Gates (minScore, minFaceSize & minFacePresenceConfidence)
+
+`FaceDetector.create()` accepts three optional gates that filter which faces
+come back. They apply on every platform and through every detection entry point.
+
+```dart
+final detector = await FaceDetector.create(
+  minScore: 0.9,                   // keep only faces with confidence >= 0.9
+  minFaceSize: 0.15,               // keep only faces at least 15% of image width
+  minFacePresenceConfidence: 0.5,  // keep only faces the mesh model confirms
+);
+```
+
+`minScore` and `minFaceSize` default to `0.0` (no filtering).
+`minFacePresenceConfidence` defaults to `0.5`, matching MediaPipe, so the
+second-stage mesh check is on out of the box (see below).
+
+### `minScore`
+
+Drops faces whose `face.score` is below the threshold, in the range `0.0` to
+`1.0`. The comparison is inclusive, so a face exactly at the threshold is kept.
+
+Because the detector already discards everything below its internal confidence
+floor of `0.5` (this matches MediaPipe's default `min_detection_confidence`), a
+`minScore` at or below `0.5` has no effect: only values above `0.5` tighten the
+results. It cannot surface faces below `0.5`, and there is no way to loosen the
+floor from this API.
+
+### `minFaceSize`
+
+Drops faces whose width, as a fraction of the image width, is below the
+threshold (range `0.0` to `1.0`, inclusive). That fraction is exposed on every
+face as `face.widthFraction`:
+
+```dart
+final double frac = face.widthFraction; // face width / image width, always 0..1
+```
+
+`minFaceSize` is inspired by Google ML Kit's `setMinFaceSize` (same head-width /
+image-width ratio) with two deliberate differences:
+
+- **Default is `0.0` here, `0.1` in ML Kit.** Defaulting to no filtering means
+  adding the option never silently changes existing results.
+- **It is a strict post-detection filter, not a detection-time hint.** ML Kit
+  documents `minFaceSize` as the "smallest desired face size" that trades speed
+  for small-face recall. Here the detector always runs on the full frame and
+  small faces are then removed, so `minFaceSize` never changes which faces the
+  detector can find. Faces that fail a gate are dropped right after the
+  detector stage and skip the per-face mesh, iris and blendshape work (see
+  the Notes below). `widthFraction` is measured on the
+  detector's bounding box (clipped to the image), which approximates but is
+  not identical to ML Kit's head measurement.
+
+### `minFacePresenceConfidence`
+
+Drops faces whose mesh "face flag" (`face.meshScore`, see [Mesh Score](#mesh-score))
+is below the threshold, in the range `0.0` to `1.0` (inclusive). This is
+MediaPipe's `min_face_presence_confidence`, the standard **second-stage** check:
+the BlazeFace detector proposes a box, then the face-landmark model runs on the
+aligned crop and reports how confident it is that the crop is really a face.
+Detections the landmark model does not confirm are rejected here. This is the
+gate that suppresses common false positives such as a hand or palm, which can
+clear the first-stage detector but score near zero on the mesh model.
+
+```dart
+// Default 0.5 (MediaPipe's value) is applied automatically. To tune it:
+final detector = await FaceDetector.create(minFacePresenceConfidence: 0.7);
+
+// To opt out entirely and keep every detected box:
+final detector = await FaceDetector.create(minFacePresenceConfidence: 0.0);
+```
+
+Notes specific to this gate:
+
+- **Default is `0.5`**, matching MediaPipe. Unlike the other two gates it is not
+  `0.0`, so upgrading to a version that includes it can drop faces the mesh
+  model does not confirm. Set it to `0.0` to restore the older "return every
+  detected box" behavior.
+- **Only applies in `standard` and `full` modes**, where a mesh (and therefore a
+  presence score) is computed. In `fast` mode there is no mesh, so the gate has
+  no effect and every detected box is returned.
+- A face whose `meshScore` is `null` (fast mode, or a mesh model that omits the
+  presence output) always passes: a missing score is treated as "cannot
+  evaluate", never as a rejection.
+- Recommended values from field testing: `0.5` is safe (no observed effect on
+  real, well-lit, roughly frontal faces) and removes most hand/palm false
+  positives; `0.7` is tighter still. Very steep head angles or poor lighting can
+  legitimately lower a real face's `meshScore`, so raise the threshold with care.
+
+### Notes
+
+- Invalid values (NaN, or outside `[0.0, 1.0]`) throw `ArgumentError` from
+  `create()` / `initialize()`.
+- The gates are also a performance optimization on every platform: in
+  `standard` and `full` modes, detections that fail `minScore` or
+  `minFaceSize` are dropped before the per-face mesh, iris and blendshape
+  stages, and faces that fail `minFacePresenceConfidence` are dropped right
+  after the mesh stage, before iris and blendshape run, so their landmark cost
+  is skipped. The detector itself still runs on the full frame.
+- Native and web filter identically, including for faces near the image border
+  (`widthFraction` uses the visible, image-clipped width on both).
+- For ad-hoc or per-call filtering you can also use `face.score` /
+  `face.widthFraction` directly, for example
+  `faces.where((f) => f.widthFraction >= 0.15)`.
+
 ## Landmarks
 
 <img src="assets/screenshots/landmark-ex1.png" width="600" alt="Facial Landmarks">
@@ -197,6 +365,99 @@ for (final point in landmarks.values) {
   print('Landmark: (${point.x}, ${point.y})');
 }
 ```
+
+## Head Pose (Euler Angles)
+
+Each `Face` exposes the head orientation as pitch, yaw and roll in degrees. The
+sign conventions match Google ML Kit, so code migrating from
+`google_mlkit_face_detection` can read the same values:
+
+| Getter | Axis | Positive direction |
+|--------|------|--------------------|
+| `headEulerAngleX` | pitch | face tilts up |
+| `headEulerAngleY` | yaw | face turns toward the right side of the image |
+| `headEulerAngleZ` | roll | counter-clockwise in-plane tilt |
+
+```dart
+final angles = face.headEulerAngles; // HeadEulerAngles? (null if unavailable)
+if (angles != null) {
+  print('pitch: ${angles.x}, yaw: ${angles.y}, roll: ${angles.z}');
+}
+
+// Or read each axis directly (each is a double?):
+final double? pitch = face.headEulerAngleX;
+final double? yaw   = face.headEulerAngleY;
+final double? roll  = face.headEulerAngleZ;
+```
+
+Pitch and yaw are derived from the 468-point 3D mesh, so they require a
+detection mode that computes the mesh (`standard` or `full`). In `fast` mode
+there is no mesh, so only roll is estimated (from the eye keypoints) and
+pitch/yaw are reported as `0`.
+
+These angles are estimates from the mesh geometry, not a calibrated pose
+solver. Roll is the most reliable; yaw is good; pitch is the noisiest axis
+(it depends on the mesh's relative depth, which is approximate). This mirrors
+the accuracy characteristics of ML Kit's own head-angle outputs, and is
+suitable for gaze/attention cues, filtering non-frontal faces, and AR
+alignment rather than precise metrology.
+
+## Face Classification (Smile & Eye-Open)
+
+In `FaceDetectionMode.full`, each `Face` is classified by MediaPipe's
+Blendshape V2 model into 52 expression coefficients, from which this package
+exposes the same smile and eye-open likelihoods as Google ML Kit, plus the full
+coefficient set (which ML Kit does not provide):
+
+| Getter | Range | Meaning |
+|--------|-------|---------|
+| `smilingProbability` | 0.0 to 1.0 | mean of the `mouthSmileLeft`/`mouthSmileRight` blendshapes |
+| `leftEyeOpenProbability` | 0.0 to 1.0 | `1 - eyeBlinkLeft` (the subject's left eye) |
+| `rightEyeOpenProbability` | 0.0 to 1.0 | `1 - eyeBlinkRight` (the subject's right eye) |
+| `blendshapes` | `FaceBlendshapes?` | all 52 coefficients, indexed by the `Blendshape` enum |
+
+```dart
+final faces = await detector.detectFacesFromBytes(bytes,
+    mode: FaceDetectionMode.full);
+for (final face in faces) {
+  // null in fast/standard modes, or if the stage could not run.
+  final double? smile = face.smilingProbability;
+  final double? leftOpen = face.leftEyeOpenProbability;
+  final double? rightOpen = face.rightEyeOpenProbability;
+  if (smile != null) {
+    print('smile $smile  eyesOpen $leftOpen / $rightOpen');
+  }
+
+  // All 52 coefficients (a superset of ML Kit), indexed by name:
+  final FaceBlendshapes? bs = face.blendshapes;
+  if (bs != null) {
+    final double jawOpen = bs[Blendshape.jawOpen];
+    final double browUp = bs[Blendshape.browInnerUp];
+    print('jawOpen $jawOpen  browInnerUp $browUp');
+  }
+}
+```
+
+**Migrating from ML Kit.** ML Kit's `smilingProbability`,
+`leftEyeOpenProbability` and `rightEyeOpenProbability` require
+`enableClassification` on the `FaceDetectorOptions`. Here there is no separate
+flag: run in `FaceDetectionMode.full` and the values are populated (the model
+is a 292-input / 52-output MLP that runs in well under a millisecond, so there
+is no added cost worth gating). The getters return `null` in `fast`/`standard`
+modes, mirroring ML Kit's `null` when classification is disabled.
+
+**Left/right are subject-relative.** As in ML Kit and ARKit,
+`leftEyeOpenProbability` refers to the **subject's** left eye, i.e. the eye that
+appears on the **right** side of an unmirrored image. This is the opposite eye
+from `face.eyes?.leftEye`, which is image-relative. If your app horizontally
+flips frames before detection (common for a selfie preview), subject left/right
+swap, exactly as they do in ML Kit.
+
+These are model confidences, not geometric measurements, and are independent: a
+wink yields one low and one high eye value, and a smile with closed eyes is
+representable. Like ML Kit's classifications, they are most reliable on
+near-frontal faces (ML Kit only computes them for a Euler Y between -18 and 18
+degrees); this model degrades more gracefully but still favors frontal poses.
 
 ## Face Mesh
 
@@ -257,6 +518,67 @@ relative depth (scale-dependent). 3D coordinates are always computed for mesh an
     print('Nose tip depth: ${noseTip.z}');
   }
   ```
+
+## Face Contours
+
+Named facial contours, mirroring Google ML Kit's `FaceContourType`. Each
+contour is an ordered group of mesh points you can connect to draw the outline
+of a facial feature. Read them with `face.getContour(type)` (or `face.contours`
+for all of them at once):
+
+```dart
+final faces = await detector.detectFacesFromBytes(bytes,
+    mode: FaceDetectionMode.standard); // any mode that computes a mesh
+
+for (final face in faces) {
+  // null in fast mode (no mesh); otherwise the ordered points in pixels.
+  final List<Point>? oval = face.getContour(FaceContourType.face);
+  if (oval != null) {
+    for (int i = 0; i < oval.length - 1; i++) {
+      canvas.drawLine(
+        Offset(oval[i].x, oval[i].y),
+        Offset(oval[i + 1].x, oval[i + 1].y),
+        paint,
+      );
+    }
+  }
+
+  // Or grab everything at once (null in fast mode):
+  final Map<FaceContourType, List<Point>>? all = face.contours;
+}
+```
+
+### Available contours
+
+| `FaceContourType` | Points | Feature |
+|-------------------|:------:|---------|
+| `face` | 36 | Face oval / silhouette |
+| `leftEyebrowTop` / `leftEyebrowBottom` | 5 each | Subject's left eyebrow (upper / lower edge) |
+| `rightEyebrowTop` / `rightEyebrowBottom` | 5 each | Subject's right eyebrow (upper / lower edge) |
+| `leftEye` / `rightEye` | 16 each | Eye outline (full ring) |
+| `upperLipTop` / `upperLipBottom` | 11 each | Upper lip (outer edge / inner mouth line) |
+| `lowerLipTop` / `lowerLipBottom` | 11 each | Lower lip (inner mouth line / outer edge) |
+| `noseBridge` | 6 | Nose bridge, between the eyes down to the tip |
+| `noseBottom` | 5 | Nose base across the nostrils |
+| `leftCheek` / `rightCheek` | 1 each | Center of each cheek |
+
+Key things to know:
+
+- **Requires a mesh.** Contours are read off the 468-point mesh, so they are
+  populated in `FaceDetectionMode.standard` and `full`. In `fast` mode there is
+  no mesh, so `getContour` and `contours` return `null` (mirroring ML Kit's
+  `null` when contours are disabled).
+- **Left/right are subject-relative.** As in ML Kit, `leftEye` is the
+  **subject's** left eye, which appears on the **right** of an unmirrored image.
+  This is the same convention as `leftEyeOpenProbability`, and the opposite of
+  image-relative `eyes?.leftEye`.
+- **Derived from MediaPipe, not ML Kit's contour model.** The points come from
+  Google MediaPipe's canonical `FACEMESH_*` connection sets, so the semantic
+  groups match ML Kit's `FaceContourType`, but the exact point counts and
+  ordering follow MediaPipe. The raw index tables are exposed as
+  `faceContourMeshIndices` if you want to map or extend them yourself. Because
+  the full 468-point mesh is always available via `face.mesh`, you are never
+  limited to these named groups.
 
 ## Eye Tracking (Iris + Eye Mesh)
 
@@ -325,11 +647,11 @@ This package supports three detection modes that determine which facial features
 
 | Mode | Features | Est. Time per Face* |
 |------|----------|---------------------|
-| **Full** (default) | Bounding boxes, landmarks, 468-point mesh, eye tracking (iris + 71-point eye mesh) | ~35ms               |
-| **Standard** | Bounding boxes, landmarks, 468-point mesh | ~31ms               |
-| **Fast** | Bounding boxes, landmarks | ~27ms               |
+| **Full** (default) | Bounding boxes, landmarks, 468-point mesh, named contours, eye tracking (iris + 71-point eye mesh), classification (smile / eye-open / 52 blendshapes) | ~8ms                |
+| **Standard** | Bounding boxes, landmarks, 468-point mesh, named contours | ~5ms                |
+| **Fast** | Bounding boxes, landmarks | ~3.5ms              |
 
-*Est. times per face are based on 640x480 resolution on modern hardware. Performance scales with image size and number of faces.
+*Measured on Apple Silicon (M-series) with the default CPU (XNNPACK) engine: a single face at 1280x853, mean of 10 runs after warmup. Performance scales with image size and number of faces, and varies with hardware.
 
 ### Code Examples
 
@@ -401,8 +723,10 @@ For real-time face detection from a camera feed, use `detectFacesFromCameraImage
 > ```yaml
 > dependencies:
 >   camera: ^0.12.0
->   camera_desktop: ^1.1.7   # required for Windows, macOS, and Linux streaming
+>   camera_desktop: ^2.0.0   # required for Windows, macOS, and Linux streaming
 > ```
+>
+> The frame's byte order (BGRA or RGBA) is read from `CameraImage.format.raw`, so camera_desktop 1.x and 2.x both work without an `isBgra` argument.
 
 ```dart
 import 'package:camera/camera.dart';
@@ -437,15 +761,190 @@ Tips:
 - Mirror the overlay on the front camera to match `CameraPreview`'s auto-mirrored texture.
 - For segmentation or advanced use, the two-step API is `prepareCameraFrame(...)` + `detectFacesFromCameraFrame(...)` (or the `...WithSegmentationFromCameraFrame` variant).
 
-See the full [example app](https://pub.dev/packages/face_detection_tflite/example) for a complete implementation.
+### Production pipeline
+
+The snippet above is the minimum. A real live-camera screen also needs to drop
+frames it cannot keep up with, track orientation as the device rotates, and map
+results onto a preview that is cropped and possibly mirrored. `flutter_litert`
+ships all of that, and this package's example app wires it together:
+
+```dart
+import 'package:flutter_litert/flutter_litert.dart';
+
+final _throttle = FrameThrottle();   // drop frames while one is in flight
+final _fps = FpsCounter();
+
+void _onFrame(CameraImage image) {
+  _throttle.run(() async {
+    final rotation = rotationForFrame(
+      width: image.width,
+      height: image.height,
+      sensorOrientation: camera.sensorOrientation,
+      isFrontCamera: camera.lensDirection == CameraLensDirection.front,
+      deviceOrientation: controller.value.deviceOrientation,
+    );
+
+    // The coordinate space results come back in. Map the overlay against
+    // THIS, not the raw CameraImage size.
+    final size = detectionSize(
+      width: image.width, height: image.height,
+      rotation: rotation, maxDim: 640,
+    );
+
+    final faces = await detector.detectFacesFromCameraImage(
+      image,
+      rotation: rotation,
+    mode: FaceDetectionMode.fast,
+      maxDim: 640,
+    );
+
+    if (_fps.tick() && mounted) setState(() => fps = _fps.fps);
+    if (mounted) setState(() { this.faces = faces; imageSize = size; });
+  });
+}
+```
+
+And in the overlay painter, one transform handles cover-fit cropping and
+front-camera mirroring:
+
+```dart
+final t = CoverFitTransform.cover(
+  sourceWidth: imageSize.width,
+  sourceHeight: imageSize.height,
+  viewWidth: size.width,
+  viewHeight: size.height,
+  mirror: isFrontCamera,
+);
+canvas.drawCircle(t.map(p.x, p.y), t.scaleLength(3), paint);
+```
+
+Without `FrameThrottle`, inference queues behind the stream and the overlay
+drifts steadily further behind reality while the frame rate still looks healthy.
+
+### The example app is the reference implementation
+
+The [example app](https://pub.dev/packages/face_detection_tflite/example) ships a complete, working live-camera screen
+and is the best place to see these pieces used together in real code:
+
+- frame throttling and FPS reporting
+- orientation handling across all four device orientations
+- front/back camera switching with correct mirroring
+- cover-fit overlay mapping via `CoverFitTransform`
+- running inference off the UI thread in a detection isolate
+
+`face_detection_tflite`, `pose_detection`, `hand_detection`, and
+`object_detection` all follow the same structure, so the pattern transfers
+directly between them. See the
+[Live camera](https://pub.dev/packages/flutter_litert#live-camera) section of
+`flutter_litert` for the underlying helpers.
 
 ## Background Processing
 
 All inference runs automatically in a background isolate: the UI thread is never blocked during detection, mesh computation, iris tracking, or embedding generation. No special configuration is needed; `FaceDetector` handles isolate management internally.
 
+## Temporal Face Tracking
+
+Enable geometric tracking to keep the same ID attached to a moving face across
+sequential camera or video frames. This example is for native platforms; see
+[On web](#on-web) below for the browser equivalent.
+
+```dart
+final detector = await FaceDetector.create(enableTracking: true);
+var processingFrame = false;
+
+camera.startImageStream((image) async {
+  // Drop frames while inference is busy so a real-time stream cannot build
+  // an ever-growing queue of stale frames.
+  if (processingFrame) return;
+  processingFrame = true;
+  try {
+    final faces = await detector.detectFacesFromCameraImage(
+      image,
+      mode: FaceDetectionMode.fast,
+      maxDim: 640,
+    );
+
+    for (final face in faces) {
+      print('face ${face.trackingId} at ${face.boundingBox.center}');
+    }
+  } finally {
+    processingFrame = false;
+  }
+});
+```
+
+`Face.trackingId` is non-null only when tracking is enabled. IDs remain stable
+when detector output order changes and survive brief detector dropouts. All
+tracking-enabled detection calls on one detector are sequenced in invocation
+order, including the combined detection + segmentation APIs.
+
+Call `detector.resetTracking()` before switching cameras, videos, or unrelated
+image sequences. Tracking uses bounding-box position, size, and motion; it is
+not face recognition and cannot identify someone who leaves and later returns.
+
+### On web
+
+Tracking works identically on web, but the entry points differ:
+`detectFacesFromCameraImage` and `detectFacesFromCameraFrame` throw
+`UnsupportedError` in the browser. Feed frames from a `<video>` element with
+`detectFacesFromVideo`, or pass encoded bytes to `detectFacesFromBytes`:
+
+```dart
+final detector = await FaceDetector.create(enableTracking: true);
+var processingFrame = false;
+
+Future<void> onAnimationFrame(web.HTMLVideoElement video) async {
+  // Same frame-dropping rule as native: skip while inference is busy.
+  if (processingFrame) return;
+  processingFrame = true;
+  try {
+    final faces = await detector.detectFacesFromVideo(
+      video,
+      mode: FaceDetectionMode.fast,
+    );
+
+    for (final face in faces) {
+      print('face ${face.trackingId} at ${face.boundingBox.center}');
+    }
+  } finally {
+    processingFrame = false;
+  }
+}
+```
+
+`maxMissedFrames` matters more on web than on native, because a web frame
+typically costs several times what a native one does, so the same ID is
+retired after less wall-clock time. See below.
+
+### Tuning dropout tolerance
+
+`maxMissedFrames` controls how many **processed** frames a face may go
+undetected before its ID is retired. It defaults to `kDefaultMaxMissedFrames`
+(3).
+
+```dart
+final detector = await FaceDetector.create(
+  enableTracking: true,
+  maxMissedFrames: 8,
+);
+```
+
+The count is in frames the detector actually ran, not wall-clock time and not
+camera frames your app skipped: a frame dropped before it reaches the detector
+never ages a track. That distinction matters for the pattern above, which skips
+frames while inference is busy. If each processed frame costs 70ms, the default
+of 3 retires an ID after roughly a fifth of a second of non-detection, which a
+face turning away or briefly occluded can easily exceed. Raise it when frames
+are processed far apart; lower it (`0` retires on the first miss) when you would
+rather see a new ID than risk an ID surviving onto a different person.
+
+Passing a negative value throws `ArgumentError` before any model loads.
+
 ## Face Recognition (Embeddings) 
 
 Generate 192-dimensional identity vectors to compare faces across images. Useful for identifying the same person in different photos.
+
+Alignment is handled for you: pass the full image plus the detected `Face`, and the library uses the face's eye landmarks to affine-warp a straightened, scaled crop that is fed to the embedding model. You do not need to crop or align the face yourself. This corrects in-plane rotation and scale (not yaw/pitch), and applies to every embedding method (`getFaceEmbedding`, `getFaceEmbeddingFromMat`, `getFaceEmbeddingFromMatBytes`, `getFaceEmbeddings`). The `Face` must be a real detection result with eye landmarks, or the call throws.
 
 ```dart
 final detector = await FaceDetector.create();
@@ -526,6 +1025,27 @@ final mask = await detector.getSegmentationMask(imageBytes);
 
 await detector.dispose();
 ```
+
+#### Faces + mask in one call
+
+If you need both the faces and the mask from a single frame, use
+`detectFacesWithSegmentation()`. It runs detection and segmentation together and
+returns a `DetectionWithSegmentationResult`:
+
+```dart
+final result = await detector.detectFacesWithSegmentation(imageBytes);
+
+final List<Face> faces        = result.faces;
+final SegmentationMask? mask  = result.segmentationMask; // null if unavailable
+
+// Per-stage timings (milliseconds)
+print('Detection:    ${result.detectionTimeMs}ms');
+print('Segmentation: ${result.segmentationTimeMs}ms');
+print('Total:        ${result.totalTimeMs}ms');
+```
+
+`totalTimeMs` is the **larger** of the two stage times, not their sum, because
+detection and segmentation run concurrently.
 
 ### Model Variants
 
@@ -648,40 +1168,98 @@ cd example_web
 flutter build web
 ```
 
+## Requirements
+
+- Dart 3.10+ and Flutter 3.47.5+ (`dartcv4 2.3.1` needs `meta 1.19.0`, which
+  older `flutter_test` pins rule out).
+- Android `minSdk` 24 and iOS 15.0 or newer, which `flutter_litert` 4.x needs.
+  Both are Flutter's defaults for new apps.
+- iOS builds on Xcode 27 need an iOS 15 deployment target. Set the Runner
+  target (and `platform :ios` in `ios/Podfile`) to 15.0 or newer, add the block
+  below to your app's `pubspec.yaml`, then run `flutter clean`:
+
+  ```yaml
+  hooks:
+    user_defines:
+      dartcv4:
+        ios:
+          deployment_target: '15.0'
+  ```
+
+  This has to live in the app: Dart only reads hook user-defines from the root
+  package, so `face_detection_tflite` cannot set it for you.
+
 ## Performance
 
 ### Hardware Acceleration
 
-The package automatically selects the best acceleration strategy for each platform:
+`FaceDetector` runs on one of two inference engines, selected at init:
 
-| Platform | Default Delegate | Speedup | Notes |
-|----------|-----------------|---------|-------|
-| **macOS** | XNNPACK | 2-5x | SIMD vectorization (NEON on ARM, AVX on x86) |
-| **Linux** | XNNPACK | 2-5x | SIMD vectorization |
-| **iOS** | Metal GPU | 2-4x | Hardware GPU acceleration |
-| **Android** | XNNPACK | 2-5x | ARM NEON SIMD acceleration |
-| **Windows** | XNNPACK | 2-5x | SIMD vectorization (AVX on x86) |
+- **Interpreter** (default). Classic TFLite. CPU via XNNPACK on every platform. GPU only via the platform delegates below, which are deprecated and platform-limited.
+- **CompiledModel** (opt-in: `useCompiledModel: true`). LiteRT Next. Auto-selects GPU/NPU with automatic CPU fallback on every platform, and it is faster on CPU too (parity-checked: roughly 1.4x to 3.5x vs the plain Interpreter, at or above XNNPACK on most models).
 
-No configuration needed: just call `FaceDetector.create()` (or `initialize()`) and you get the optimal performance for your platform.
+| Platform | Interpreter GPU (default engine) | CompiledModel GPU (`useCompiledModel: true`) |
+|----------|:---:|:---:|
+| Android | ❌ CPU only (XNNPACK)* | ✅ |
+| iOS / macOS | ✅ Metal* | ✅ |
+| **Windows / Linux** | ❌ CPU only (XNNPACK) | ✅ |
+| Web | WebGPU via `liteRtAccelerator` | (n/a) |
+
+> \*flutter_litert 4.0.0 removed the Android Interpreter GPU delegate (`GpuDelegateV2`), because LiteRT 2.x has none, so on Android `PerformanceConfig.gpu()` runs XNNPACK and the GPU is reached through CompiledModel. The Metal delegate on iOS and macOS is unchanged. **On Windows and Linux, GPU is available only through CompiledModel**, because the Interpreter has no desktop GPU delegate.
+
+```dart
+// Default (Interpreter): CPU everywhere; GPU on Apple only.
+final detector = await FaceDetector.create();
+
+// CompiledModel: GPU/NPU where available, automatic CPU fallback.
+// This is the only GPU path on Windows and Linux.
+final detector = await FaceDetector.create(useCompiledModel: true);
+```
+
+### Accelerator selection (CompiledModel)
+
+When `useCompiledModel: true`, two optional parameters control the LiteRT Next backend. They have no effect on the default Interpreter engine.
+
+- `accelerators` (`Set<Accelerator>`, default `{Accelerator.gpu, Accelerator.cpu}`). The accelerators the backend may use. The runtime picks the fastest available and falls back through the set. If none initialize it throws, so include `Accelerator.cpu` to guarantee a fallback. The default requests GPU with CPU fallback.
+- `precision` (`Precision`, default `Precision.fp16`). Numeric precision for the compiled graph. `Precision.fp32` trades speed for accuracy.
+
+```dart
+// CPU only, using CompiledModel's fast CPU runtime.
+await FaceDetector.create(
+  useCompiledModel: true,
+  accelerators: {Accelerator.cpu},
+);
+
+// GPU only. Throws if the GPU backend cannot initialize.
+await FaceDetector.create(
+  useCompiledModel: true,
+  accelerators: {Accelerator.gpu},
+);
+
+// NPU first, CPU fallback, at fp32 precision.
+await FaceDetector.create(
+  useCompiledModel: true,
+  accelerators: {Accelerator.npu, Accelerator.cpu},
+  precision: Precision.fp32,
+);
+```
+
+`initializeSegmentation()` accepts the same `accelerators` and `precision` parameters. Under CompiledModel, the iris model always runs on CPU for numerical stability, regardless of the `accelerators` you request. `Accelerator` and `Precision` are exported from the package.
 
 ### Advanced Performance Configuration
 
-The `performanceConfig` parameter works on both `create()` and `initialize()`.
+`performanceConfig` tunes the **Interpreter** engine only. It has no effect when `useCompiledModel: true`.
 
 ```dart
 // Auto mode (default): optimal for each platform
 final detector = await FaceDetector.create();
-// Equivalent to:
-final detector = await FaceDetector.create(
-  performanceConfig: PerformanceConfig.auto(),
-);
 
 // Force XNNPACK (all native platforms)
 final detector = await FaceDetector.create(
   performanceConfig: PerformanceConfig.xnnpack(numThreads: 4),
 );
 
-// Force GPU delegate (iOS recommended, Android experimental)
+// Force the Interpreter GPU delegate (Metal on Apple; XNNPACK on Android since flutter_litert 4.0.0; prefer CompiledModel)
 final detector = await FaceDetector.create(
   performanceConfig: PerformanceConfig.gpu(),
 );

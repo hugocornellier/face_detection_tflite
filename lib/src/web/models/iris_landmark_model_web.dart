@@ -3,26 +3,29 @@
 import 'dart:js_interop';
 import 'dart:typed_data';
 
-import 'package:flutter/services.dart';
-import 'package:flutter_litert/src/web/litertjs_interpreter.dart'
-    show LiteRtInterpreter;
 import 'package:web/web.dart' as web;
 
+import 'package:flutter_litert/flutter_litert.dart' show rgbaToSignedRgbFloat32;
 import '../../shared/model_bytes_loader.dart';
-import '../../util/web_image_utils.dart';
+import '../../shared/model_bytes_source.dart';
+import 'web_model_runner.dart';
 
 /// Iris landmark runner for web. The model emits 76 points per eye (71 eye
 /// mesh + 5 iris keypoints). Right-eye crops are mirrored before inference;
-/// the detector flips the results back.
+/// the detector flips the results back. Runs on the LiteRT.js interpreter or a
+/// LiteRT Next `CompiledModel`.
 class IrisLandmarkModelWeb {
-  LiteRtInterpreter? _liteRtItp;
+  // iris_landmark.tflite input edge; used when the engine does not expose an
+  // input shape (CompiledModel reports byte sizes only).
+  static const int _kInputSize = 64;
+
+  WebModelRunner? _runner;
 
   String? _activeAccelerator;
 
   /// The accelerator that compiled this model (`'webgpu'` / `'wasm'`),
   /// or null pre-init.
-  String? get activeAccelerator =>
-      _liteRtItp != null ? _activeAccelerator : null;
+  String? get activeAccelerator => _runner != null ? _activeAccelerator : null;
 
   late int _inW;
   late int _inH;
@@ -39,43 +42,32 @@ class IrisLandmarkModelWeb {
   int get inputHeight => _inH;
 
   Future<void> initialize({
-    String liteRtAccelerator = 'auto',
+    WebRunnerConfig config = const WebRunnerConfig(),
     ModelBytesLoader? loadModelBytes,
   }) async {
     if (_initialized) await dispose();
-    const String fileName = 'iris_landmark.tflite';
-    final Uint8List bytes;
-    if (loadModelBytes != null) {
-      bytes = await loadModelBytes(fileName);
-    } else {
-      final ByteData raw = await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/$fileName',
-      );
-      bytes = raw.buffer.asUint8List();
-    }
-    final String resolved = liteRtAccelerator == 'auto'
-        ? 'webgpu'
-        : liteRtAccelerator;
-    _liteRtItp = await LiteRtInterpreter.fromBytes(
-      bytes,
-      accelerator: resolved,
+    final Uint8List bytes = await loadModelBytesOrAsset(
+      'iris_landmark.tflite',
+      loadModelBytes,
     );
-    _activeAccelerator = resolved;
+    final runner = await WebModelRunner.create(
+      bytes,
+      config: config,
+      modelLabel: 'IrisLandmark',
+    );
+    _runner = runner;
+    _activeAccelerator = runner.activeAccelerator;
 
-    final inT = _liteRtItp!.getInputTensor(0);
-    _inH = inT.shape[1];
-    _inW = inT.shape[2];
+    final List<int>? inShape = runner.inputShape0;
+    _inH = inShape != null ? inShape[1] : _kInputSize;
+    _inW = inShape != null ? inShape[2] : _kInputSize;
 
     _outIndices.clear();
     _outBuffers.clear();
-    final outs = _liteRtItp!.getOutputTensors();
-    for (int i = 0; i < outs.length; i++) {
-      int n = 1;
-      for (final d in outs[i].shape) {
-        n *= d;
-      }
+    final List<int> counts = runner.outputElementCounts;
+    for (int i = 0; i < counts.length; i++) {
       _outIndices.add(i);
-      _outBuffers.add(Float32List(n));
+      _outBuffers.add(Float32List(counts[i]));
     }
 
     _inputBuffer = Float32List(_inH * _inW * 3);
@@ -88,8 +80,8 @@ class IrisLandmarkModelWeb {
   }
 
   Future<void> dispose() async {
-    _liteRtItp?.close();
-    _liteRtItp = null;
+    _runner?.close();
+    _runner = null;
     _activeAccelerator = null;
     _inputBuffer = null;
     _canvas = null;
@@ -133,11 +125,11 @@ class IrisLandmarkModelWeb {
     final input = _inputBuffer!;
     rgbaToSignedRgbFloat32(Uint8List.view(rgba.buffer), input);
 
-    final Map<int, Object> outputs = <int, Object>{
+    final Map<int, Float32List> outputs = <int, Float32List>{
       for (int i = 0; i < _outIndices.length; i++)
         _outIndices[i]: _outBuffers[i],
     };
-    await _liteRtItp!.runForMultipleInputs(<Object>[input], outputs);
+    await _runner!.run(<Float32List>[input], outputs);
 
     // Concatenate all output tensors into a single flat buffer (mirrors the
     // native code that calls `_unpackLandmarks` on each output).

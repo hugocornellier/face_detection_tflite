@@ -51,11 +51,8 @@ const Map<String, String> kModelSha256Sums = {
 ///
 /// [totalBytes] is null when the server does not send a `Content-Length`
 /// header.
-typedef ModelDownloadProgress = void Function(
-  String modelFileName,
-  int receivedBytes,
-  int? totalBytes,
-);
+typedef ModelDownloadProgress =
+    void Function(String modelFileName, int receivedBytes, int? totalBytes);
 
 /// Thrown when a downloaded model's SHA-256 does not match the expected value.
 class ModelChecksumException implements Exception {
@@ -106,8 +103,8 @@ class ReleaseModelLoader {
     this.useBundledAssets = true,
     this.onProgress,
     http.Client? httpClient,
-  })  : sha256Sums = sha256Sums ?? kModelSha256Sums,
-        _injectedClient = httpClient;
+  }) : sha256Sums = sha256Sums ?? kModelSha256Sums,
+       _injectedClient = httpClient;
 
   /// Base URL the model files are downloaded from. See
   /// [kDefaultModelReleaseBaseUrl].
@@ -206,7 +203,10 @@ class ReleaseModelLoader {
       }
       final bytes = builder.takeBytes();
       if (bytes.isEmpty) {
-        throw http.ClientException('Downloaded $fileName is empty', request.url);
+        throw http.ClientException(
+          'Downloaded $fileName is empty',
+          request.url,
+        );
       }
       return bytes;
     } finally {

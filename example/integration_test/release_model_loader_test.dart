@@ -25,12 +25,15 @@ void main() {
 
   test('ReleaseModelLoader is assignable to ModelBytesLoader', () {
     // Compile-time proof that an instance plugs into the loadModelBytes seam.
+    // The implicit `call` tear-off is the point of this test.
+    // ignore: implicit_call_tearoffs
     final ModelBytesLoader loader = ReleaseModelLoader();
     expect(loader, isNotNull);
   });
 
-  testWidgets('downloads, verifies checksum, and caches on disk',
-      (tester) async {
+  testWidgets('downloads, verifies checksum, and caches on disk', (
+    tester,
+  ) async {
     final file = await cacheFile(smallModel);
     if (await file.exists()) await file.delete();
 
@@ -58,8 +61,9 @@ void main() {
     expect(fromCache.length, bytes.length);
   });
 
-  testWidgets('throws ModelChecksumException on checksum mismatch',
-      (tester) async {
+  testWidgets('throws ModelChecksumException on checksum mismatch', (
+    tester,
+  ) async {
     final file = await cacheFile(smallModel);
     if (await file.exists()) await file.delete();
 

@@ -1,6 +1,11 @@
 part of '../native/face_native_lib.dart';
 
 /// Holds metadata for an output tensor (shape plus its writable buffer).
+@Deprecated(
+  'No longer used internally; only the shapes were ever read. Use '
+  'collectOutputShapes from flutter_litert, which returns shapes without '
+  'materializing tensor buffers. Will be removed in 7.0.0.',
+)
 class OutputTensorInfo {
   /// Creates an [OutputTensorInfo] with the given [shape] and [buffer].
   ///
@@ -21,6 +26,11 @@ class OutputTensorInfo {
 ///
 /// Iterates output indices until `getOutputTensor` throws, mirroring existing
 /// try/break loops in model constructors.
+@Deprecated(
+  'Use collectOutputShapes from flutter_litert. Every call site here only read '
+  'the shapes, and collectOutputShapes avoids touching Tensor.data. Will be '
+  'removed in 7.0.0.',
+)
 Map<int, OutputTensorInfo> collectOutputTensorInfo(Interpreter itp) {
   final Map<int, OutputTensorInfo> outputs = <int, OutputTensorInfo>{};
   for (int i = 0; ; i++) {
@@ -39,7 +49,9 @@ Map<int, OutputTensorInfo> collectOutputTensorInfo(Interpreter itp) {
 /// This function exposes the private [collectOutputTensorInfo] for unit testing.
 /// It collects all output tensor metadata from the given [itp] interpreter.
 @visibleForTesting
+@Deprecated('Accompanies collectOutputTensorInfo. Will be removed in 7.0.0.')
 Map<int, OutputTensorInfo> testCollectOutputTensorInfo(Interpreter itp) =>
+    // ignore: deprecated_member_use_from_same_package
     collectOutputTensorInfo(itp);
 
 /// Shared dispose logic for TFLite model classes.
@@ -53,7 +65,7 @@ mixin _TfliteModelDisposable {
   Delegate? _delegate;
   bool _disposed = false;
 
-  Interpreter get _itp;
+  Interpreter? get _itp;
 
   void _doDispose() {
     if (_disposed) return;
@@ -61,7 +73,7 @@ mixin _TfliteModelDisposable {
     _delegate?.delete();
     _delegate = null;
     _iso?.close();
-    _itp.close();
+    _itp?.close();
   }
 
   Future<void> _doDisposeAsync() async {
@@ -69,10 +81,21 @@ mixin _TfliteModelDisposable {
     _disposed = true;
     final IsolateInterpreter? iso = _iso;
     if (iso != null) await iso.close();
-    _itp.close();
+    _itp?.close();
     _delegate?.delete();
     _delegate = null;
   }
+}
+
+/// Logs the GPU->CPU CompiledModel fallback. Passed as the `onGpuFallback`
+/// callback to [compiledModelFromBufferAuto] so the shared litert helper
+/// handles the {gpu,cpu} attempt + CPU retry while preserving this package's
+/// diagnostic message.
+void _onGpuFallback(Object e) {
+  debugPrint(
+    'face_detection_tflite: GPU CompiledModel compilation failed, '
+    'falling back to CPU only: $e',
+  );
 }
 
 List<Detection> _detectionLetterboxRemoval(
@@ -118,6 +141,7 @@ List<List<double>> _unpackLandmarks(
   int inH,
   List<double> padding, {
   bool clamp = true,
+  bool normalizeZ = false,
 }) {
   final double pt = padding[0],
       pb = padding[1],
@@ -133,7 +157,12 @@ List<List<double>> _unpackLandmarks(
     final int i3 = i * 3;
     double x = (flat[i3] * invW - pl) * invSx;
     double y = (flat[i3 + 1] * invH - pt) * invSy;
-    final double z = flat[i3 + 2];
+    // The model emits z in input-pixel units (roughly the same scale as raw x).
+    // When [normalizeZ] is set (mesh path), rescale it to match the normalized
+    // x/y so depth is consistent with the 2D coordinates; downstream code that
+    // multiplies by the ROI size then yields a z in the same units as x/y.
+    // Iris landmarks leave z untouched (their z is not used geometrically).
+    final double z = normalizeZ ? flat[i3 + 2] * invW * invSx : flat[i3 + 2];
     if (clamp) {
       x = clamp01(x);
       y = clamp01(y);
@@ -218,7 +247,15 @@ List<List<double>> testUnpackLandmarks(
   int inH,
   List<double> padding, {
   bool clamp = true,
-}) => _unpackLandmarks(flat, inW, inH, padding, clamp: clamp);
+  bool normalizeZ = false,
+}) => _unpackLandmarks(
+  flat,
+  inW,
+  inH,
+  padding,
+  clamp: clamp,
+  normalizeZ: normalizeZ,
+);
 
 /// Test-only: exposes the private weighted-NMS logic for unit tests.
 @visibleForTesting
@@ -279,28 +316,43 @@ ImageTensor convertImageToTensor(
     targetHeight: outH,
   );
 
-  final cv.Mat resized = cv.resize(src, (
-    lbp.newWidth,
-    lbp.newHeight,
-  ), interpolation: cv.INTER_LINEAR);
+  // Skip the resize when the source already matches the target geometry
+  // (crops warped directly to model input size hit this every call). A
+  // non-continuous source still goes through cv.resize so the conversion
+  // below always reads tightly packed rows, as it did before this fast path.
+  final bool needsResize =
+      inW != lbp.newWidth || inH != lbp.newHeight || !src.isContinuous;
+  final cv.Mat resized = needsResize
+      ? cv.resize(src, (
+          lbp.newWidth,
+          lbp.newHeight,
+        ), interpolation: cv.INTER_LINEAR)
+      : src;
 
-  final cv.Mat padded = cv.copyMakeBorder(
-    resized,
-    lbp.padTop,
-    lbp.padBottom,
-    lbp.padLeft,
-    lbp.padRight,
-    cv.BORDER_CONSTANT,
-    value: cv.Scalar.black,
-  );
-  resized.dispose();
+  final bool needsPad =
+      lbp.padTop != 0 ||
+      lbp.padBottom != 0 ||
+      lbp.padLeft != 0 ||
+      lbp.padRight != 0;
+  final cv.Mat padded = needsPad
+      ? cv.copyMakeBorder(
+          resized,
+          lbp.padTop,
+          lbp.padBottom,
+          lbp.padLeft,
+          lbp.padRight,
+          cv.BORDER_CONSTANT,
+          value: cv.Scalar.black,
+        )
+      : resized;
+  if (needsResize && needsPad) resized.dispose();
 
-  final Float32List tensor = bgrBytesToSignedFloat32(
-    bytes: padded.data,
+  final Float32List tensor = bgrMatToSignedFloat32(
+    padded,
     totalPixels: outW * outH,
     buffer: buffer,
   );
-  padded.dispose();
+  if (needsResize || needsPad) padded.dispose();
 
   final double padTopNorm = lbp.padTop / outH;
   final double padBottomNorm = lbp.padBottom / outH;
@@ -315,6 +367,198 @@ ImageTensor convertImageToTensor(
   );
 }
 
+/// Converts a continuous BGR `CV_8UC3` [cv.Mat] to a `[-1, 1]`-normalized
+/// RGB float tensor using OpenCV SIMD kernels (BGR→RGB swap + scaled float
+/// conversion) and a single memcpy into [buffer].
+///
+/// Falls back to the scalar Dart loop ([bgrBytesToSignedFloat32]) for
+/// non-`CV_8UC3` or non-continuous inputs.
+@visibleForTesting
+Float32List bgrMatToSignedFloat32(
+  cv.Mat mat, {
+  required int totalPixels,
+  Float32List? buffer,
+}) {
+  // BGRA (4ch) and grayscale (1ch) inputs must be color-converted to 3-channel
+  // BGR first: both the SIMD path below and the byte fallback assume 3
+  // bytes/pixel, so a non-BGR stride overruns the buffer (BGRA) or under-reads
+  // it (grayscale) and corrupts the tensor.
+  cv.Mat? owned;
+  cv.Mat src = mat;
+  if (mat.type == cv.MatType.CV_8UC4) {
+    src = owned = cv.cvtColor(mat, cv.COLOR_BGRA2BGR);
+  } else if (mat.type == cv.MatType.CV_8UC1) {
+    src = owned = cv.cvtColor(mat, cv.COLOR_GRAY2BGR);
+  }
+  try {
+    if (src.type != cv.MatType.CV_8UC3 || !src.isContinuous) {
+      return bgrBytesToSignedFloat32(
+        bytes: src.data,
+        totalPixels: totalPixels,
+        buffer: buffer,
+      );
+    }
+    final cv.Mat rgb = cv.cvtColor(src, cv.COLOR_BGR2RGB);
+    final cv.Mat f32 = rgb.convertTo(
+      cv.MatType.CV_32FC3,
+      alpha: 1.0 / 127.5,
+      beta: -1.0,
+    );
+    rgb.dispose();
+    final Uint8List raw = f32.data;
+    final Float32List view = Float32List.view(
+      raw.buffer,
+      raw.offsetInBytes,
+      totalPixels * 3,
+    );
+    final Float32List tensor = buffer ?? Float32List(totalPixels * 3);
+    tensor.setAll(0, view);
+    f32.dispose();
+    return tensor;
+  } finally {
+    owned?.dispose();
+  }
+}
+
+/// Rebuilds a tightly packed [cv.Mat] from raw [bytes] with a single memcpy.
+///
+/// [cv.Mat.fromList] routes every byte through a lazy `cast<int>` view and
+/// copies element-by-element (~8 ms for a 1080p BGR frame); allocating the
+/// Mat and copying into its native buffer is two orders of magnitude faster.
+/// Only valid for tightly packed (continuous) pixel data.
+///
+/// Throws [ArgumentError] if [bytes] does not match rows x cols x elemSize
+/// for [type].
+cv.Mat matFromPackedBytes(
+  int rows,
+  int cols,
+  cv.MatType type,
+  Uint8List bytes,
+) {
+  final cv.Mat mat = cv.Mat.create(rows: rows, cols: cols, type: type);
+  final Uint8List dst = mat.data;
+  if (dst.length != bytes.length) {
+    final int expected = dst.length;
+    mat.dispose();
+    throw ArgumentError(
+      'bytes.length ${bytes.length} does not match a '
+      '$rows x $cols Mat of type $type ($expected bytes)',
+    );
+  }
+  dst.setAll(0, bytes);
+  return mat;
+}
+
+/// Rebuilds a [cv.Mat] from a backend-neutral packed image [layout].
+cv.Mat matFromPackedLayout(
+  PackedImageLayout layout,
+  Uint8List bytes,
+  cv.MatType type,
+) {
+  final cv.Mat mat = cv.Mat.create(
+    rows: layout.rows,
+    cols: layout.cols,
+    type: type,
+  );
+  try {
+    layout.copyTo(mat.data, bytes);
+    return mat;
+  } catch (_) {
+    mat.dispose();
+    rethrow;
+  }
+}
+
+/// Decodes a [CameraFrame] into a 3-channel BGR [cv.Mat].
+///
+/// The layout and safe operation order come from `flutter_litert`
+/// ([CameraFrame.decodePlan]); this only maps that backend-neutral plan onto
+/// OpenCV primitives. Equivalent to the previous inline conversion: for
+/// 4-channel frames it resizes/rotates before dropping alpha; for packed YUV it
+/// colour-converts first (the packed layout can't be resized).
+cv.Mat cameraFrameToBgrMat(CameraFrame frame, {int? maxDim}) {
+  final CameraFrameDecodePlan plan = frame.decodePlan();
+  final cv.Mat source = matFromPackedLayout(
+    plan.sourceLayout,
+    frame.bytes,
+    plan.sourceLayout.channels == 4 ? cv.MatType.CV_8UC4 : cv.MatType.CV_8UC1,
+  );
+
+  cv.Mat maybeResize(cv.Mat m) {
+    if (maxDim == null || (m.cols <= maxDim && m.rows <= maxDim)) return m;
+    final double scale = maxDim / (m.cols > m.rows ? m.cols : m.rows);
+    final cv.Mat resized = cv.resize(m, (
+      (m.cols * scale).toInt(),
+      (m.rows * scale).toInt(),
+    ), interpolation: cv.INTER_LINEAR);
+    m.dispose();
+    return resized;
+  }
+
+  int? rotateFlag() {
+    return switch (plan.rotation) {
+      CameraFrameRotation.cw90 => cv.ROTATE_90_CLOCKWISE,
+      CameraFrameRotation.cw180 => cv.ROTATE_180,
+      CameraFrameRotation.cw270 => cv.ROTATE_90_COUNTERCLOCKWISE,
+      null => null,
+    };
+  }
+
+  cv.Mat maybeRotate(cv.Mat m) {
+    final int? flag = rotateFlag();
+    if (flag == null) return m;
+    final cv.Mat rotated = cv.rotate(m, flag);
+    m.dispose();
+    return rotated;
+  }
+
+  final int cvtCode = switch (plan.conversion) {
+    CameraFrameConversion.bgra2bgr => cv.COLOR_BGRA2BGR,
+    CameraFrameConversion.rgba2bgr => cv.COLOR_RGBA2BGR,
+    CameraFrameConversion.yuv2bgrNv12 => cv.COLOR_YUV2BGR_NV12,
+    CameraFrameConversion.yuv2bgrNv21 => cv.COLOR_YUV2BGR_NV21,
+    CameraFrameConversion.yuv2bgrI420 => cv.COLOR_YUV2BGR_I420,
+  };
+
+  switch (plan.order) {
+    case CameraFrameDecodeOrder.resizeRotateThenColorConvert:
+      cv.Mat current = plan.hasStridePadding
+          ? source.region(cv.Rect(0, 0, plan.visibleWidth, plan.visibleHeight))
+          : source;
+
+      if (maxDim != null && (current.cols > maxDim || current.rows > maxDim)) {
+        final double scale =
+            maxDim /
+            (current.cols > current.rows ? current.cols : current.rows);
+        final cv.Mat resized = cv.resize(current, (
+          (current.cols * scale).toInt(),
+          (current.rows * scale).toInt(),
+        ), interpolation: cv.INTER_LINEAR);
+        if (!identical(current, source)) current.dispose();
+        current = resized;
+      }
+
+      final int? flag = rotateFlag();
+      if (flag != null) {
+        final cv.Mat rotated = cv.rotate(current, flag);
+        if (!identical(current, source)) current.dispose();
+        current = rotated;
+      }
+
+      final cv.Mat bgr = cv.cvtColor(current, cvtCode);
+      if (!identical(current, source)) current.dispose();
+      source.dispose();
+      return bgr;
+
+    case CameraFrameDecodeOrder.colorConvertThenResizeRotate:
+      cv.Mat current = cv.cvtColor(source, cvtCode);
+      source.dispose();
+      current = maybeResize(current);
+      current = maybeRotate(current);
+      return current;
+  }
+}
+
 /// Extracts a rotated square region from a cv.Mat using OpenCV's warpAffine.
 ///
 /// This function uses SIMD-accelerated warpAffine which is 10-50x faster
@@ -324,8 +568,15 @@ ImageTensor convertImageToTensor(
 /// - [src]: Source cv.Mat image
 /// - [cx]: Center X coordinate in pixels
 /// - [cy]: Center Y coordinate in pixels
-/// - [size]: Output square size in pixels
+/// - [size]: Side length of the square region in source pixels
 /// - [theta]: Rotation angle in radians (positive = counter-clockwise)
+/// - [outSize]: Optional output side length in pixels. When set, the warp
+///   scales the `size`-by-`size` source region directly to
+///   `outSize`-by-`outSize` in a single resample, equivalent to cropping at
+///   `size` and then `cv.resize`-ing to `outSize` (the scaled matrix uses the
+///   same pixel-center alignment as cv.resize). Use this to extract crops at
+///   a model's input resolution without paying for a full-size warp plus a
+///   second resample.
 ///
 /// Returns the cropped and rotated cv.Mat. Caller must dispose.
 /// Returns null if size is invalid.
@@ -334,20 +585,27 @@ cv.Mat? extractAlignedSquare(
   double cx,
   double cy,
   double size,
-  double theta,
-) {
+  double theta, {
+  int? outSize,
+}) {
   final int sizeInt = size.round();
   if (sizeInt <= 0) return null;
+  final int dstSize = outSize ?? sizeInt;
+  final double scale = dstSize / sizeInt;
 
   final double angleDegrees = -theta * 180.0 / math.pi;
 
   final cv.Mat rotMat = cv.getRotationMatrix2D(
     cv.Point2f(cx, cy),
     angleDegrees,
-    1.0,
+    scale,
   );
 
-  final double outCenter = sizeInt / 2.0;
+  // Pixel-center alignment matching crop-then-cv.resize: a resize by factor
+  // s samples src((x + 0.5) / s - 0.5), so the source center must land at
+  // dstSize / 2 + 0.5 * (s - 1) rather than dstSize / 2. Reduces to the
+  // plain crop placement when outSize is null (s == 1).
+  final double outCenter = dstSize / 2.0 + 0.5 * (scale - 1.0);
 
   final double tx = rotMat.at<double>(0, 2) + outCenter - cx;
   final double ty = rotMat.at<double>(1, 2) + outCenter - cy;
@@ -357,7 +615,7 @@ cv.Mat? extractAlignedSquare(
   final cv.Mat output = cv.warpAffine(
     src,
     rotMat,
-    (sizeInt, sizeInt),
+    (dstSize, dstSize),
     borderMode: cv.BORDER_CONSTANT,
     borderValue: cv.Scalar.black,
   );

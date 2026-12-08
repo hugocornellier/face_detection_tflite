@@ -10,6 +10,9 @@ import 'package:face_detection_tflite/face_detection_tflite.dart';
 import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
 
+import 'engine_settings.dart';
+import 'segmentation_rendering.dart';
+
 class StillImageScreen extends StatefulWidget {
   const StillImageScreen({super.key});
 
@@ -39,6 +42,7 @@ class _StillImageScreenState extends State<StillImageScreen> {
   bool _showEyeContours = true;
   bool _showEyeMesh = true;
   bool _showLandmarkLabels = false;
+  bool _showClassification = true;
 
   // ---- Colors ----------------------------------------------------------
   Color _boundingBoxColor = const Color(0xFF00FFCC);
@@ -54,6 +58,16 @@ class _StillImageScreenState extends State<StillImageScreen> {
   double _meshSize = 1.25;
   double _eyeMeshSize = 0.8;
 
+  // ---- Detection gates -------------------------------------------------
+  // Demo-only: mirrors the minScore / minFaceSize options on
+  // FaceDetector.create(). Applied as a post-filter and re-run on change.
+  double _minScore = 0.0;
+  double _minFaceSize = 0.0;
+
+  List<Face> _gatedFaces(List<Face> faces) => faces
+      .where((f) => f.score >= _minScore && f.widthFraction >= _minFaceSize)
+      .toList();
+
   // ---- Segmentation ----------------------------------------------------
   bool _showSegmentation = false;
   SegmentationModel _segmentationModel = SegmentationModel.general;
@@ -62,10 +76,10 @@ class _StillImageScreenState extends State<StillImageScreen> {
   bool _showBinaryMask = true;
   Color _maskColor = const Color(0x8800FF00);
   int? _multiclassClassIndex;
+  final web.HTMLCanvasElement _maskScratch = web.HTMLCanvasElement();
 
-  // ---- LiteRT settings -------------------------------------------------
-  bool _useLiteRt = true;
-  String _liteRtAccelerator = 'auto';
+  // ---- Inference-engine settings ---------------------------------------
+  EngineSettings _engine = const EngineSettings();
 
   static bool _viewFactoryRegistered = false;
   Timer? _rerunDebounce;
@@ -92,15 +106,20 @@ class _StillImageScreenState extends State<StillImageScreen> {
       setState(() => _status = 'Loading face detection models...');
       _detector = await FaceDetector.create(
         model: _model,
-        useLiteRt: _useLiteRt,
-        liteRtAccelerator: _liteRtAccelerator,
+        useCompiledModel: _engine.useCompiledModel,
+        liteRtAccelerator: _engine.accelerator,
+        strictWebGpu: _engine.strictWebGpu,
+        precision: _engine.precision,
         withSegmentation: _showSegmentation,
         segmentationConfig: SegmentationConfig(model: _segmentationModel),
       );
       setState(() {
         final backend =
-            (_detector as dynamic).activeAccelerator as String? ?? 'tflite-js';
-        _status = 'Ready (LiteRT.js, $backend). Pick an image.';
+            (_detector as dynamic).activeAccelerator as String? ?? 'wasm';
+        final engineName = _engine.useCompiledModel
+            ? 'CompiledModel'
+            : 'Interpreter';
+        _status = 'Ready ($engineName · $backend). Pick an image.';
         _isModelReady = true;
       });
     } catch (e) {
@@ -201,17 +220,21 @@ class _StillImageScreenState extends State<StillImageScreen> {
     });
     try {
       final sw = Stopwatch()..start();
-      final faces =
-          await _detector!.detectFacesFromBytes(_pickedBytes!, mode: _mode);
+      final faces = await _detector!.detectFacesFromBytes(
+        _pickedBytes!,
+        mode: _mode,
+      );
       sw.stop();
       SegmentationMask? mask;
       if (_showSegmentation && _detector!.isSegmentationReady) {
         mask = await _detector!.getSegmentationMask(_pickedBytes!);
       }
-      await _drawAnnotations(faces, mask);
+      final shown = _gatedFaces(faces);
+      await _drawAnnotations(shown, mask);
       setState(() {
         _status =
-            'Detected ${faces.length} face(s) in ${sw.elapsedMilliseconds}ms';
+            'Detected ${faces.length} face(s), showing ${shown.length} '
+            'in ${sw.elapsedMilliseconds}ms';
       });
     } catch (e) {
       setState(() => _status = 'Error: $e');
@@ -270,6 +293,21 @@ class _StillImageScreenState extends State<StillImageScreen> {
       final tl = face.boundingBox.topLeft;
       final br = face.boundingBox.bottomRight;
       ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    }
+
+    if (_showClassification && face.smilingProbability != null) {
+      final tl = face.boundingBox.topLeft;
+      final text =
+          'smile ${face.smilingProbability!.toStringAsFixed(2)}  '
+          'eyeL ${face.leftEyeOpenProbability!.toStringAsFixed(2)}  '
+          'eyeR ${face.rightEyeOpenProbability!.toStringAsFixed(2)}';
+      ctx.font = '13px sans-serif';
+      final double tw = ctx.measureText(text).width.toDouble();
+      final double ty = tl.y > 20 ? tl.y - 6 : tl.y + 16;
+      ctx.fillStyle = 'rgba(0,0,0,0.55)'.toJS;
+      ctx.fillRect(tl.x - 2, ty - 13, tw + 6, 17);
+      ctx.fillStyle = '#ffffff'.toJS;
+      ctx.fillText(text, tl.x + 1, ty);
     }
 
     if (_showMesh && face.mesh != null) {
@@ -357,65 +395,19 @@ class _StillImageScreenState extends State<StillImageScreen> {
     int imageWidth,
     int imageHeight,
   ) {
-    final upsampled = mask.upsample(
-      targetWidth: imageWidth,
-      targetHeight: imageHeight,
-      maxSize: 0,
+    drawSegmentationOverlay(
+      ctx: ctx,
+      scratch: _maskScratch,
+      mask: mask,
+      destWidth: imageWidth,
+      destHeight: imageHeight,
+      maskColor: _maskColor,
+      threshold: _showBinaryMask ? _segmentationThreshold : -1.0,
+      classIndex: _multiclassClassIndex,
+      showAllClasses:
+          _segmentationModel == SegmentationModel.multiclass &&
+          _multiclassClassIndex == null,
     );
-    if (_multiclassClassIndex != null && mask is MulticlassSegmentationMask) {
-      final classMask = (mask.upsample(
-        targetWidth: imageWidth,
-        targetHeight: imageHeight,
-        maxSize: 0,
-      )).data;
-      // Class-specific mask is approximate via base data; for the demo we
-      // re-use upsampled foreground when class-specific isn't available.
-      _paintMask(
-        ctx,
-        classMask,
-        imageWidth,
-        imageHeight,
-        _showBinaryMask ? _segmentationThreshold : -1.0,
-      );
-      return;
-    }
-    _paintMask(
-      ctx,
-      upsampled.data,
-      imageWidth,
-      imageHeight,
-      _showBinaryMask ? _segmentationThreshold : -1.0,
-    );
-  }
-
-  void _paintMask(
-    web.CanvasRenderingContext2D ctx,
-    Float32List data,
-    int width,
-    int height,
-    double threshold,
-  ) {
-    if (data.length != width * height) return;
-    final r = (_maskColor.r * 255).round();
-    final g = (_maskColor.g * 255).round();
-    final b = (_maskColor.b * 255).round();
-    final imageData = ctx.createImageData(width.toJS, height);
-    final rgba = imageData.data.toDart;
-    for (int i = 0; i < data.length; i++) {
-      final p = data[i].clamp(0.0, 1.0);
-      double a;
-      if (threshold < 0) {
-        a = p;
-      } else {
-        a = p >= threshold ? 1.0 : 0.0;
-      }
-      final off = i * 4;
-      rgba[off] = r;
-      rgba[off + 1] = g;
-      rgba[off + 2] = b;
-      rgba[off + 3] = (a * (_maskColor.a * 255)).round();
-    }
-    ctx.putImageData(imageData, 0, 0);
   }
 
   String _cssColor(Color c) {
@@ -491,6 +483,13 @@ class _StillImageScreenState extends State<StillImageScreen> {
                 ),
                 CheckboxListTile(
                   dense: true,
+                  title: const Text('Show smile & eye-open'),
+                  value: _showClassification,
+                  onChanged: (v) =>
+                      setBoth(() => _showClassification = v ?? true),
+                ),
+                CheckboxListTile(
+                  dense: true,
                   title: const Text('Show landmark labels'),
                   value: _showLandmarkLabels,
                   onChanged: (v) =>
@@ -501,31 +500,83 @@ class _StillImageScreenState extends State<StillImageScreen> {
                   'Sizes',
                   style: TextStyle(fontWeight: FontWeight.bold),
                 ),
-                _slider('BBox thickness', _boundingBoxThickness, 0.5, 10.0,
-                    (v) => setBoth(() => _boundingBoxThickness = v)),
-                _slider('Landmark size', _landmarkSize, 0.5, 15.0,
-                    (v) => setBoth(() => _landmarkSize = v)),
-                _slider('Mesh size', _meshSize, 0.1, 10.0,
-                    (v) => setBoth(() => _meshSize = v)),
-                _slider('Eye mesh size', _eyeMeshSize, 0.1, 10.0,
-                    (v) => setBoth(() => _eyeMeshSize = v)),
+                _slider(
+                  'BBox thickness',
+                  _boundingBoxThickness,
+                  0.5,
+                  10.0,
+                  (v) => setBoth(() => _boundingBoxThickness = v),
+                ),
+                _slider(
+                  'Landmark size',
+                  _landmarkSize,
+                  0.5,
+                  15.0,
+                  (v) => setBoth(() => _landmarkSize = v),
+                ),
+                _slider(
+                  'Mesh size',
+                  _meshSize,
+                  0.1,
+                  10.0,
+                  (v) => setBoth(() => _meshSize = v),
+                ),
+                _slider(
+                  'Eye mesh size',
+                  _eyeMeshSize,
+                  0.1,
+                  10.0,
+                  (v) => setBoth(() => _eyeMeshSize = v),
+                ),
+                _slider(
+                  'minScore (gate)',
+                  _minScore,
+                  0.0,
+                  1.0,
+                  (v) => setBoth(() => _minScore = v),
+                ),
+                _slider(
+                  'minFaceSize (gate)',
+                  _minFaceSize,
+                  0.0,
+                  1.0,
+                  (v) => setBoth(() => _minFaceSize = v),
+                ),
                 const Divider(),
                 const Text(
                   'Colors',
                   style: TextStyle(fontWeight: FontWeight.bold),
                 ),
-                _colorPicker('Bounding box', _boundingBoxColor,
-                    (c) => setBoth(() => _boundingBoxColor = c)),
-                _colorPicker('Landmarks', _landmarkColor,
-                    (c) => setBoth(() => _landmarkColor = c)),
                 _colorPicker(
-                    'Mesh', _meshColor, (c) => setBoth(() => _meshColor = c)),
+                  'Bounding box',
+                  _boundingBoxColor,
+                  (c) => setBoth(() => _boundingBoxColor = c),
+                ),
                 _colorPicker(
-                    'Iris', _irisColor, (c) => setBoth(() => _irisColor = c)),
-                _colorPicker('Eye contour', _eyeContourColor,
-                    (c) => setBoth(() => _eyeContourColor = c)),
-                _colorPicker('Eye mesh', _eyeMeshColor,
-                    (c) => setBoth(() => _eyeMeshColor = c)),
+                  'Landmarks',
+                  _landmarkColor,
+                  (c) => setBoth(() => _landmarkColor = c),
+                ),
+                _colorPicker(
+                  'Mesh',
+                  _meshColor,
+                  (c) => setBoth(() => _meshColor = c),
+                ),
+                _colorPicker(
+                  'Iris',
+                  _irisColor,
+                  (c) => setBoth(() => _irisColor = c),
+                ),
+                _colorPicker(
+                  'Eye contour',
+                  _eyeContourColor,
+                  (c) => setBoth(() => _eyeContourColor = c),
+                ),
+                _colorPicker(
+                  'Eye mesh',
+                  _eyeMeshColor,
+                  (c) => setBoth(() => _eyeMeshColor = c),
+                ),
                 const Divider(),
                 _segmentationSection(setBoth),
                 const Divider(),
@@ -584,8 +635,13 @@ class _StillImageScreenState extends State<StillImageScreen> {
     );
   }
 
-  Widget _slider(String label, double value, double min, double max,
-      void Function(double) onChanged) {
+  Widget _slider(
+    String label,
+    double value,
+    double min,
+    double max,
+    void Function(double) onChanged,
+  ) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -698,7 +754,7 @@ class _StillImageScreenState extends State<StillImageScreen> {
                 ),
                 for (int i = 0; i < 6; i++)
                   ChoiceChip(
-                    label: Text('$i'),
+                    label: Text(kClassLabels[i]),
                     selected: _multiclassClassIndex == i,
                     onSelected: (_) => setBoth(() => _multiclassClassIndex = i),
                   ),
@@ -716,8 +772,13 @@ class _StillImageScreenState extends State<StillImageScreen> {
             value: _showBinaryMask,
             onChanged: (v) => setBoth(() => _showBinaryMask = v ?? false),
           ),
-          _slider('Threshold', _segmentationThreshold, 0.0, 1.0,
-              (v) => setBoth(() => _segmentationThreshold = v)),
+          _slider(
+            'Threshold',
+            _segmentationThreshold,
+            0.0,
+            1.0,
+            (v) => setBoth(() => _segmentationThreshold = v),
+          ),
           Wrap(
             spacing: 6,
             children: [
@@ -755,41 +816,12 @@ class _StillImageScreenState extends State<StillImageScreen> {
   }
 
   Widget _liteRtSection(void Function(VoidCallback) setBoth) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'LiteRT (web runtime)',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        SwitchListTile(
-          dense: true,
-          title: const Text('Use LiteRT.js'),
-          subtitle: const Text(
-            'Auto WebGPU / WASM. Disable to use the legacy tflite-js path.',
-          ),
-          value: _useLiteRt,
-          onChanged: (v) async {
-            setBoth(() => _useLiteRt = v);
-            await _reinitialize();
-          },
-        ),
-        Wrap(
-          spacing: 6,
-          children: [
-            const Text('Accelerator:'),
-            for (final a in const <String>['auto', 'webgpu', 'wasm'])
-              ChoiceChip(
-                label: Text(a),
-                selected: _liteRtAccelerator == a,
-                onSelected: (_) async {
-                  setBoth(() => _liteRtAccelerator = a);
-                  await _reinitialize();
-                },
-              ),
-          ],
-        ),
-      ],
+    return EngineSettingsControls(
+      settings: _engine,
+      onChanged: (s) async {
+        setBoth(() => _engine = s);
+        await _reinitialize();
+      },
     );
   }
 

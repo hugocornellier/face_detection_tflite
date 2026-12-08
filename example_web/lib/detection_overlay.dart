@@ -10,6 +10,9 @@ import 'package:face_detection_tflite/face_detection_tflite.dart';
 import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
 
+import 'engine_settings.dart';
+import 'segmentation_rendering.dart';
+
 /// View types registered once per platform-view, mapped to the canvas that
 /// should currently back them. Storing the live canvas (rather than capturing
 /// it inside the factory closure) keeps revisited screens from rendering into
@@ -37,7 +40,7 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
 
   // ---- Detection settings ---------------------------------------------
   FaceDetectionMode mode = FaceDetectionMode.full;
-  FaceDetectionModel model = FaceDetectionModel.frontCamera;
+  FaceDetectionModel model = FaceDetectionModel.backCamera;
 
   // ---- Display toggles -------------------------------------------------
   bool showBoundingBoxes = true;
@@ -46,6 +49,7 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
   bool showIrises = true;
   bool showEyeContours = true;
   bool showEyeMesh = false;
+  bool showClassification = true;
 
   // ---- Colors / sizes --------------------------------------------------
   final Color boundingBoxColor = const Color(0xFF00FFCC);
@@ -63,12 +67,13 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
   bool showSegmentation = false;
   SegmentationModel segmentationModel = SegmentationModel.general;
   bool showVirtualBackground = false;
-  Color maskColor = const Color(0x6600FF00);
+  Color maskColor = const Color(0x8800FF00);
   double segmentationThreshold = 0.5;
+  final web.HTMLCanvasElement maskScratch = web.HTMLCanvasElement();
+  final web.HTMLCanvasElement personScratch = web.HTMLCanvasElement();
 
-  // ---- LiteRT ----------------------------------------------------------
-  bool useLiteRt = true;
-  String liteRtAccelerator = 'auto';
+  // ---- Inference engine ------------------------------------------------
+  EngineSettings engine = const EngineSettings();
 
   // ---- Loop / FPS ------------------------------------------------------
   bool busy = false;
@@ -149,14 +154,32 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
   String get activeAccelerator =>
       (detector as dynamic)?.activeAccelerator as String? ?? '?';
 
+  int _lastTitleUpdateMs = 0;
+
+  /// Mirrors backend + FPS into the page title so automated runs (and
+  /// curious users) can read the pipeline state without a DOM inspector.
+  void updateStatusTitle({double? fps}) {
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    if (fps != null && now - _lastTitleUpdateMs < 1000) return;
+    _lastTitleUpdateMs = now;
+    final String backend = activeAccelerator == '?'
+        ? 'tflite-js'
+        : activeAccelerator;
+    web.document.title = fps == null
+        ? 'fdt demo · $backend'
+        : 'fdt demo · $backend · ${fps.toStringAsFixed(0)} fps';
+  }
+
   // ---- Detector lifecycle ---------------------------------------------
 
   Future<void> initializeDetector() async {
     try {
       detector = await FaceDetector.create(
         model: model,
-        useLiteRt: useLiteRt,
-        liteRtAccelerator: liteRtAccelerator,
+        useCompiledModel: engine.useCompiledModel,
+        liteRtAccelerator: engine.accelerator,
+        strictWebGpu: engine.strictWebGpu,
+        precision: engine.precision,
         withSegmentation: showSegmentation,
         segmentationConfig: SegmentationConfig(model: segmentationModel),
       );
@@ -166,8 +189,10 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
         return;
       }
       isModelReady = true;
+      updateStatusTitle();
       onDetectorReady(
-          activeAccelerator == '?' ? 'tflite-js' : activeAccelerator);
+        activeAccelerator == '?' ? 'tflite-js' : activeAccelerator,
+      );
     } catch (e) {
       if (!mounted) return;
       onDetectorError(e);
@@ -230,6 +255,7 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
           lastDetectionMs = sw.elapsedMilliseconds;
           detectedFaces = faces.length;
         });
+        updateStatusTitle(fps: fpsCounter.fps.toDouble());
       }
     } catch (_) {
       // Swallow per-frame errors (e.g. video not ready) to avoid stopping the
@@ -258,53 +284,35 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
     if (w == 0 || h == 0) return;
 
     if (showVirtualBackground && mask != null) {
-      ctx.fillStyle = 'rgb(20,20,80)'.toJS;
-      ctx.fillRect(0, 0, w, h);
-    }
-    ctx.drawImage(v, 0, 0, w, h);
-
-    if (mask != null) {
-      drawMask(ctx, mask, w, h);
+      drawVirtualBackground(
+        ctx: ctx,
+        scratch: maskScratch,
+        composite: personScratch,
+        frame: v,
+        mask: mask,
+        destWidth: w,
+        destHeight: h,
+      );
+    } else {
+      ctx.drawImage(v, 0, 0, w, h);
+      if (mask != null) {
+        drawSegmentationOverlay(
+          ctx: ctx,
+          scratch: maskScratch,
+          mask: mask,
+          destWidth: w,
+          destHeight: h,
+          maskColor: maskColor,
+          threshold: segmentationThreshold,
+          showAllClasses: segmentationModel == SegmentationModel.multiclass,
+          mirrored: canvas.style.transform.contains('scaleX(-1)'),
+        );
+      }
     }
 
     for (final face in faces) {
       drawFace(ctx, face);
     }
-  }
-
-  void drawMask(
-    web.CanvasRenderingContext2D ctx,
-    SegmentationMask mask,
-    int w,
-    int h,
-  ) {
-    final upsampled = mask.upsample(
-      targetWidth: w,
-      targetHeight: h,
-      maxSize: 0,
-    );
-    final data = upsampled.data;
-    if (data.length != w * h) return;
-    final r = (maskColor.r * 255).round();
-    final g = (maskColor.g * 255).round();
-    final b = (maskColor.b * 255).round();
-    final a = (maskColor.a * 255).round();
-    final imageData = ctx.createImageData(w.toJS, h);
-    final rgba = imageData.data.toDart;
-    for (int i = 0; i < data.length; i++) {
-      final p = data[i].clamp(0.0, 1.0);
-      final off = i * 4;
-      final showFg = p >= segmentationThreshold;
-      if (showFg) {
-        rgba[off] = r;
-        rgba[off + 1] = g;
-        rgba[off + 2] = b;
-        rgba[off + 3] = a;
-      } else {
-        rgba[off + 3] = 0;
-      }
-    }
-    ctx.putImageData(imageData, 0, 0);
   }
 
   void drawFace(web.CanvasRenderingContext2D ctx, Face face) {
@@ -314,6 +322,33 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
       final tl = face.boundingBox.topLeft;
       final br = face.boundingBox.bottomRight;
       ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    }
+    if (showClassification && face.smilingProbability != null) {
+      final tl = face.boundingBox.topLeft;
+      final text =
+          'smile ${face.smilingProbability!.toStringAsFixed(2)}  '
+          'eyeL ${face.leftEyeOpenProbability!.toStringAsFixed(2)}  '
+          'eyeR ${face.rightEyeOpenProbability!.toStringAsFixed(2)}';
+      ctx.font = '13px sans-serif';
+      final double tw = ctx.measureText(text).width.toDouble();
+      final double ty = tl.y > 20 ? tl.y - 6 : tl.y + 16;
+      ctx.fillStyle = 'rgba(0,0,0,0.55)'.toJS;
+      ctx.fillRect(tl.x - 2, ty - 13, tw + 6, 17);
+      ctx.fillStyle = '#ffffff'.toJS;
+      final bool mirroredCanvas =
+          displayCanvas?.style.transform.contains('scaleX(-1)') ?? false;
+      if (mirroredCanvas) {
+        // The display canvas is CSS-flipped (front camera preview). Pre-flip
+        // the text around the label chip's center so the double flip leaves
+        // it readable, on the same chip, without touching feed or overlays.
+        ctx.save();
+        ctx.translate(2 * (tl.x - 2) + tw + 6, 0);
+        ctx.scale(-1, 1);
+        ctx.fillText(text, tl.x + 1, ty);
+        ctx.restore();
+      } else {
+        ctx.fillText(text, tl.x + 1, ty);
+      }
     }
     if (showMesh && face.mesh != null) {
       ctx.fillStyle = cssColor(meshColor).toJS;
@@ -482,6 +517,12 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
                 value: showEyeMesh,
                 onChanged: (v) => both(() => showEyeMesh = v ?? false),
               ),
+              SwitchListTile(
+                dense: true,
+                title: const Text('Smile & eye-open'),
+                value: showClassification,
+                onChanged: (v) => both(() => showClassification = v),
+              ),
               const Divider(),
               SwitchListTile(
                 dense: true,
@@ -535,12 +576,12 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
                   children: [
                     const Text('Mask color:'),
                     for (final c in const <Color>[
-                      Color(0x6600FF00),
-                      Color(0x66FF0000),
-                      Color(0x660000FF),
-                      Color(0x66FFFF00),
-                      Color(0x66FF00FF),
-                      Color(0x6600FFFF),
+                      Color(0x8800FF00),
+                      Color(0x88FF0000),
+                      Color(0x880000FF),
+                      Color(0x88FFFF00),
+                      Color(0x88FF00FF),
+                      Color(0x8800FFFF),
                     ])
                       GestureDetector(
                         onTap: () => both(() => maskColor = c),
@@ -563,34 +604,12 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
                 ),
               ],
               const Divider(),
-              const Text(
-                'LiteRT.js',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              SwitchListTile(
-                dense: true,
-                title: const Text('Use LiteRT.js'),
-                subtitle: const Text('Auto WebGPU / WASM fallback'),
-                value: useLiteRt,
-                onChanged: (v) async {
-                  both(() => useLiteRt = v);
+              EngineSettingsControls(
+                settings: engine,
+                onChanged: (s) async {
+                  both(() => engine = s);
                   await restartDetector();
                 },
-              ),
-              Wrap(
-                spacing: 6,
-                children: [
-                  const Text('Accelerator:'),
-                  for (final a in const <String>['auto', 'webgpu', 'wasm'])
-                    ChoiceChip(
-                      label: Text(a),
-                      selected: liteRtAccelerator == a,
-                      onSelected: (_) async {
-                        both(() => liteRtAccelerator = a);
-                        await restartDetector();
-                      },
-                    ),
-                ],
               ),
               const SizedBox(height: 24),
             ],

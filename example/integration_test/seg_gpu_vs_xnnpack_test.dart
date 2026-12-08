@@ -1,7 +1,7 @@
 // ignore_for_file: avoid_print
 
 // End-to-end multiclass segmentation benchmark: GPU vs XNNPACK.
-// selfie_multiclass is a single large conv model (static shape) — the case
+// selfie_multiclass is a single large conv model (static shape): the case
 // where the raw-invoke sweep showed ~9x for GPU. This checks whether that
 // survives the SelfieSegmentation pipeline (decode/resize + invoke + mask).
 //
@@ -11,7 +11,7 @@ import 'dart:math';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:face_detection_tflite/face_detection_tflite.dart';
+import 'package:face_detection_tflite/face_detection_tflite_native.dart';
 import 'package:opencv_dart/opencv_dart.dart' as cv;
 
 const int warmup = 10;
@@ -69,10 +69,14 @@ void main() {
       print('\n${'=' * 64}');
       print('MULTICLASS SEGMENTATION: GPU vs XNNPACK (end-to-end call(Mat))');
       print('=' * 64);
-      print('XNNPACK  p50=${_p50(xnn).toStringAsFixed(1)}ms '
-          'mean=${_mean(xnn).toStringAsFixed(1)}ms std=${_std(xnn).toStringAsFixed(1)}ms');
-      print('GPU      p50=${_p50(gpu).toStringAsFixed(1)}ms '
-          'mean=${_mean(gpu).toStringAsFixed(1)}ms std=${_std(gpu).toStringAsFixed(1)}ms');
+      print(
+        'XNNPACK  p50=${_p50(xnn).toStringAsFixed(1)}ms '
+        'mean=${_mean(xnn).toStringAsFixed(1)}ms std=${_std(xnn).toStringAsFixed(1)}ms',
+      );
+      print(
+        'GPU      p50=${_p50(gpu).toStringAsFixed(1)}ms '
+        'mean=${_mean(gpu).toStringAsFixed(1)}ms std=${_std(gpu).toStringAsFixed(1)}ms',
+      );
       print('SPEEDUP: ${(_p50(xnn) / _p50(gpu)).toStringAsFixed(2)}x (p50)');
       print('=' * 64);
     });

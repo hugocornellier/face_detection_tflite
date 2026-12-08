@@ -6,22 +6,36 @@ class _DetectionIsolateStartupData {
   final TransferableTypedData faceDetectionBytes;
   final TransferableTypedData faceLandmarkBytes;
   final TransferableTypedData irisLandmarkBytes;
+  final TransferableTypedData faceBlendshapesBytes;
   final TransferableTypedData embeddingBytes;
   final String modelName;
   final String performanceModeName;
   final int? numThreads;
   final int meshPoolSize;
+  final bool useCompiledModel;
+  final List<int> acceleratorIndices;
+  final int precisionIndex;
+  final double minScore;
+  final double minFaceSize;
+  final double minFacePresenceConfidence;
 
   _DetectionIsolateStartupData({
     required this.sendPort,
     required this.faceDetectionBytes,
     required this.faceLandmarkBytes,
     required this.irisLandmarkBytes,
+    required this.faceBlendshapesBytes,
     required this.embeddingBytes,
     required this.modelName,
     required this.performanceModeName,
     required this.numThreads,
     required this.meshPoolSize,
+    required this.useCompiledModel,
+    required this.acceleratorIndices,
+    required this.precisionIndex,
+    required this.minScore,
+    required this.minFaceSize,
+    required this.minFacePresenceConfidence,
   });
 }
 
@@ -35,6 +49,9 @@ class _SegmentationIsolateStartupData {
   final bool validateModel;
   final String modelName;
   final int modelIndex;
+  final bool useCompiledModel;
+  final List<int> acceleratorIndices;
+  final int precisionIndex;
 
   _SegmentationIsolateStartupData({
     required this.sendPort,
@@ -45,6 +62,9 @@ class _SegmentationIsolateStartupData {
     required this.validateModel,
     required this.modelName,
     required this.modelIndex,
+    required this.useCompiledModel,
+    required this.acceleratorIndices,
+    required this.precisionIndex,
   });
 }
 
@@ -59,11 +79,34 @@ class _FaceDetectorCore {
   List<FaceLandmark> _meshItems = [];
   IrisLandmark? _irisLeft;
   IrisLandmark? _irisRight;
+  FaceBlendshapesModel? _blendshapes;
   FaceEmbedding? _embedding;
 
-  final _irisLeftLock = _InferenceLock();
-  final _irisRightLock = _InferenceLock();
-  final _embeddingLock = _InferenceLock();
+  /// Detection gates, applied right after the detector stage so gated-out
+  /// detections skip the per-face mesh/iris/blendshape stages. Configured
+  /// once at initialization; 0.0 means no filtering.
+  double _minScore = 0.0;
+  double _minFaceSize = 0.0;
+
+  /// Face-presence gate (MediaPipe `min_face_presence_confidence`), applied
+  /// right after the mesh stage so faces the landmark model does not confirm
+  /// skip the iris/blendshape stages and are not emitted. Configured once at
+  /// initialization; 0.0 means no filtering.
+  double _minFacePresenceConfidence = 0.0;
+
+  /// Whether [meshScore] clears the configured [_minFacePresenceConfidence]
+  /// gate. A null score (fast mode, or a mesh model with no presence output)
+  /// always passes: absence of a presence score is "cannot evaluate", never a
+  /// rejection.
+  bool _passesPresence(double? meshScore) =>
+      _minFacePresenceConfidence <= 0.0 ||
+      (meshScore ?? double.infinity) >= _minFacePresenceConfidence;
+
+  final _detectorLock = AsyncLock();
+  final _irisLeftLock = AsyncLock();
+  final _irisRightLock = AsyncLock();
+  final _blendshapesLock = AsyncLock();
+  final _embeddingLock = AsyncLock();
 
   /// Returns true when the core has been initialized with model data.
   bool get isReady => _detector != null;
@@ -76,43 +119,91 @@ class _FaceDetectorCore {
     required Uint8List faceDetectionBytes,
     required Uint8List faceLandmarkBytes,
     required Uint8List irisLandmarkBytes,
+    Uint8List? faceBlendshapesBytes,
     Uint8List? embeddingBytes,
     required FaceDetectionModel model,
     PerformanceConfig performanceConfig = const PerformanceConfig(),
     int meshPoolSize = 3,
+    bool useCompiledModel = false,
+    Set<Accelerator> accelerators = const {Accelerator.gpu, Accelerator.cpu},
+    Precision precision = Precision.fp32,
+    double minScore = 0.0,
+    double minFaceSize = 0.0,
+    double minFacePresenceConfidence = 0.0,
   }) async {
+    _minScore = minScore;
+    _minFaceSize = minFaceSize;
+    _minFacePresenceConfidence = minFacePresenceConfidence;
     try {
-      _detector = await FaceDetection.createFromBuffer(
-        faceDetectionBytes,
-        model,
-        performanceConfig: performanceConfig,
-      );
+      _detector = useCompiledModel
+          ? await FaceDetection.createCompiledFromBuffer(
+              faceDetectionBytes,
+              model,
+              accelerators: accelerators,
+              precision: precision,
+            )
+          : await FaceDetection.createFromBuffer(
+              faceDetectionBytes,
+              model,
+              performanceConfig: performanceConfig,
+            );
 
       _meshItems = [];
       for (int i = 0; i < meshPoolSize; i++) {
         _meshItems.add(
-          await FaceLandmark.createFromBuffer(
-            faceLandmarkBytes,
-            performanceConfig: performanceConfig,
-          ),
+          useCompiledModel
+              ? await FaceLandmark.createCompiledFromBuffer(
+                  faceLandmarkBytes,
+                  accelerators: accelerators,
+                  precision: precision,
+                )
+              : await FaceLandmark.createFromBuffer(
+                  faceLandmarkBytes,
+                  performanceConfig: performanceConfig,
+                ),
         );
       }
       _meshPool = RoundRobinPool(_meshItems);
 
-      _irisLeft = await IrisLandmark.createFromBuffer(
-        irisLandmarkBytes,
-        performanceConfig: performanceConfig,
-      );
-      _irisRight = await IrisLandmark.createFromBuffer(
-        irisLandmarkBytes,
-        performanceConfig: performanceConfig,
-      );
+      // Iris landmark is intentionally pinned to CPU regardless of user
+      // preference: the 64x64 model is below the compute size where GPU
+      // dispatch pays off (CPU runs ~0.50 ms vs ~0.68 ms GPU|CPU on macOS
+      // arm64). The accelerators/precision params are NOT forwarded here.
+      _irisLeft = useCompiledModel
+          ? await IrisLandmark.createCompiledFromBuffer(irisLandmarkBytes)
+          : await IrisLandmark.createFromBuffer(
+              irisLandmarkBytes,
+              performanceConfig: performanceConfig,
+            );
+      _irisRight = useCompiledModel
+          ? await IrisLandmark.createCompiledFromBuffer(irisLandmarkBytes)
+          : await IrisLandmark.createFromBuffer(
+              irisLandmarkBytes,
+              performanceConfig: performanceConfig,
+            );
+
+      // Blendshape classification (smile / eye-open). Like iris, this is a
+      // small model pinned to the CPU regardless of user preference: a
+      // 292-in / 52-out MLP is well below the GPU-dispatch payoff threshold.
+      if (faceBlendshapesBytes != null) {
+        _blendshapes = useCompiledModel
+            ? await FaceBlendshapesModel.createCompiledFromBuffer(
+                faceBlendshapesBytes,
+              )
+            : await FaceBlendshapesModel.createFromBuffer(faceBlendshapesBytes);
+      }
 
       if (embeddingBytes != null) {
-        _embedding = await FaceEmbedding.createFromBuffer(
-          embeddingBytes,
-          performanceConfig: performanceConfig,
-        );
+        _embedding = useCompiledModel
+            ? await FaceEmbedding.createCompiledFromBuffer(
+                embeddingBytes,
+                accelerators: accelerators,
+                precision: precision,
+              )
+            : await FaceEmbedding.createFromBuffer(
+                embeddingBytes,
+                performanceConfig: performanceConfig,
+              );
       }
     } catch (e) {
       _cleanupOnInitError();
@@ -139,32 +230,57 @@ class _FaceDetectorCore {
     final bool computeMesh =
         mode == FaceDetectionMode.standard || mode == FaceDetectionMode.full;
 
-    final List<Detection> dets = await _detectDetections(image);
+    List<Detection> dets = await _detectDetections(image);
     if (dets.isEmpty) return <Face>[];
 
-    final List<(Detection, AlignedFace)?> alignedFaces =
-        <(Detection, AlignedFace)?>[];
+    // Early gate: drop detections failing minScore/minFaceSize before any
+    // per-face work (alignment warp, mesh, iris, blendshapes). Runs after
+    // NMS and letterbox removal, so results are identical to the late gate
+    // on the main isolate; only the wasted per-face stages are skipped.
+    dets = applyDetectionGates(
+      dets,
+      minScore: _minScore,
+      minFaceSize: _minFaceSize,
+      imageWidth: width.toDouble(),
+    );
+    if (dets.isEmpty) return <Face>[];
+
+    final List<(Detection, AlignedFace?)?> alignedFaces =
+        <(Detection, AlignedFace?)?>[];
     for (final Detection det in dets) {
       try {
-        final aligned = await _estimateAlignedFace(image, det);
-        alignedFaces.add((det, aligned));
+        if (computeMesh) {
+          final aligned = await _estimateAlignedFace(image, det);
+          alignedFaces.add((det, aligned));
+        } else {
+          // Fast mode never uses the crop: compute only the alignment
+          // geometry, keeping the same degenerate-size drop condition as
+          // _estimateAlignedFace without paying for the warp.
+          final (theta: _, cx: _, cy: _, :size) = geom.computeFaceAlignment(
+            det,
+            width.toDouble(),
+            height.toDouble(),
+          );
+          alignedFaces.add(size.round() > 0 ? (det, null) : null);
+        }
       } catch (_) {
         alignedFaces.add(null);
       }
     }
 
-    final List<List<Point>?> meshResults;
+    final List<({List<Point> points, double? score})?> meshResults;
     if (computeMesh) {
       meshResults = await Future.wait(
         alignedFaces.map((data) async {
-          if (data == null) return null;
+          final AlignedFace? aligned = data?.$2;
+          if (aligned == null) return null;
           try {
             return await _meshFromAlignedFace(
-              data.$2.faceCrop,
-              data.$2.cx,
-              data.$2.cy,
-              data.$2.size,
-              data.$2.theta,
+              aligned.faceCrop,
+              aligned.cx,
+              aligned.cy,
+              aligned.size,
+              aligned.theta,
             );
           } catch (_) {
             return null;
@@ -172,11 +288,14 @@ class _FaceDetectorCore {
         }),
       );
     } else {
-      meshResults = List<List<Point>?>.filled(alignedFaces.length, null);
+      meshResults = List<({List<Point> points, double? score})?>.filled(
+        alignedFaces.length,
+        null,
+      );
     }
 
     for (final data in alignedFaces) {
-      data?.$2.faceCrop.dispose();
+      data?.$2?.faceCrop.dispose();
     }
 
     final List<List<Point>?> irisResults = List<List<Point>?>.filled(
@@ -185,10 +304,37 @@ class _FaceDetectorCore {
     );
     if (computeIris) {
       for (int i = 0; i < meshResults.length; i++) {
-        final meshPx = meshResults[i];
+        final meshPx = meshResults[i]?.points;
         if (meshPx == null || meshPx.isEmpty) continue;
+        // Face-presence gate: a crop the mesh model does not confirm as a face
+        // is dropped here, before the iris (and blendshape) stages, so rejected
+        // detections cost nothing beyond the mesh they were rejected by.
+        if (!_passesPresence(meshResults[i]?.score)) continue;
         try {
           irisResults[i] = await _irisFromMesh(image, meshPx);
+        } catch (_) {}
+      }
+    }
+
+    // Blendshape classification: repack the mesh + iris points into the model's
+    // 146-landmark input and run one sub-millisecond inference per face. Only
+    // in full mode (iris present); failures leave that face's scores null.
+    final List<Float32List?> blendshapeResults = List<Float32List?>.filled(
+      dets.length,
+      null,
+    );
+    if (computeIris && _blendshapes != null) {
+      for (int i = 0; i < meshResults.length; i++) {
+        final meshPx = meshResults[i]?.points;
+        final irisPx = irisResults[i];
+        if (meshPx == null || irisPx == null) continue;
+        if (!_passesPresence(meshResults[i]?.score)) continue;
+        final Float32List? packed = packBlendshapeInput(meshPx, irisPx);
+        if (packed == null) continue;
+        try {
+          blendshapeResults[i] = await _blendshapesLock.run(
+            () => _blendshapes!.call(packed),
+          );
         } catch (_) {}
       }
     }
@@ -199,7 +345,12 @@ class _FaceDetectorCore {
       if (aligned == null) continue;
 
       final Detection det = aligned.$1;
-      final List<Point> meshPx = meshResults[i] ?? <Point>[];
+      final List<Point> meshPx = meshResults[i]?.points ?? <Point>[];
+      final double? meshScore = meshResults[i]?.score;
+      // Face-presence gate: drop faces the mesh model did not confirm so they
+      // are never emitted (mirrors the iris/blendshape skips above). Fast mode
+      // and presence-less mesh models report a null score and always pass.
+      if (!_passesPresence(meshScore)) continue;
       final List<Point> irisPx = irisResults[i] ?? <Point>[];
 
       List<double> kp = det.keypointsXY;
@@ -231,8 +382,9 @@ class _FaceDetectorCore {
       faces.add(
         Face(
           detection: refinedDet,
-          mesh: meshPx.isNotEmpty ? FaceMesh(meshPx) : null,
+          mesh: meshPx.isNotEmpty ? FaceMesh(meshPx, score: meshScore) : null,
           irises: irisPx,
+          blendshapeScores: blendshapeResults[i],
           originalSize: imgSize,
         ),
       );
@@ -255,6 +407,24 @@ class _FaceDetectorCore {
       throw StateError('Face must have left and right eye landmarks');
     }
 
+    return getFaceEmbeddingFromEyesDirect(leftEye, rightEye, image);
+  }
+
+  /// Generates a face embedding from just the two eye landmark points (in
+  /// absolute pixels, iris-refined when the source face had iris data).
+  ///
+  /// The embedding alignment consumes nothing else from a [Face], so the RPC
+  /// protocol ships these four doubles instead of serializing the whole face
+  /// (mesh and iris included) across the isolate boundary.
+  Future<Float32List> getFaceEmbeddingFromEyesDirect(
+    Point leftEye,
+    Point rightEye,
+    cv.Mat image,
+  ) async {
+    if (_embedding == null) {
+      throw StateError('Embedding model not initialized.');
+    }
+
     final alignment = computeEmbeddingAlignment(
       leftEye: leftEye,
       rightEye: rightEye,
@@ -266,6 +436,7 @@ class _FaceDetectorCore {
       alignment.cy,
       alignment.size,
       -alignment.theta,
+      outSize: _embedding!.inputWidth,
     );
 
     if (faceCrop == null) {
@@ -282,27 +453,46 @@ class _FaceDetectorCore {
   /// Disposes all model resources.
   void dispose() => _disposeFields();
 
+  /// Detection tensor scratch, reused across calls. Written only inside
+  /// [_detectorLock] - conversion must not run outside it, or a concurrent
+  /// request could overwrite the tensor while inference is still reading it.
+  Float32List? _detectionScratch;
+
   Future<List<Detection>> _detectDetections(cv.Mat image) async {
     final FaceDetection? d = _detector;
     if (d == null) throw StateError('FaceDetectorCore not initialized.');
 
-    final ImageTensor tensor = convertImageToTensor(
-      image,
-      outW: d.inputWidth,
-      outH: d.inputHeight,
-    );
-
-    return await d.callWithTensor(tensor);
+    return await _detectorLock.run(() {
+      final ImageTensor tensor = convertImageToTensor(
+        image,
+        outW: d.inputWidth,
+        outH: d.inputHeight,
+        buffer: _detectionScratch ??= Float32List(
+          d.inputWidth * d.inputHeight * 3,
+        ),
+      );
+      return d.callWithTensor(tensor);
+    });
   }
 
   Future<AlignedFace> _estimateAlignedFace(cv.Mat image, Detection det) async {
-    final (:theta, :cx, :cy, :size) = _computeFaceAlignment(
+    final (:theta, :cx, :cy, :size) = geom.computeFaceAlignment(
       det,
       image.cols.toDouble(),
       image.rows.toDouble(),
     );
 
-    final cv.Mat? faceCrop = extractAlignedSquare(image, cx, cy, size, -theta);
+    // Warp straight to the mesh model's input resolution: one resample
+    // instead of a full-size crop followed by a resize inside
+    // convertImageToTensor.
+    final cv.Mat? faceCrop = extractAlignedSquare(
+      image,
+      cx,
+      cy,
+      size,
+      -theta,
+      outSize: _meshItems.isNotEmpty ? _meshItems.first.inputWidth : null,
+    );
     if (faceCrop == null) {
       throw StateError('Failed to extract aligned face crop');
     }
@@ -316,52 +506,48 @@ class _FaceDetectorCore {
     );
   }
 
-  Future<List<Point>> _meshFromAlignedFace(
+  Future<({List<Point> points, double? score})> _meshFromAlignedFace(
     cv.Mat faceCrop,
     double cx,
     double cy,
     double size,
     double theta,
   ) async {
-    if (_meshPool == null || _meshPool!.isEmpty) return <Point>[];
-    final lmNorm = await _meshPool!.withItem((fl) => fl.call(faceCrop));
-    return _transformMeshToAbsolute(lmNorm, cx, cy, size, theta);
+    if (_meshPool == null || _meshPool!.isEmpty) {
+      return (points: <Point>[], score: null);
+    }
+    final res = await _meshPool!.withItem((fl) => fl.callWithScore(faceCrop));
+    return (
+      points: geom.transformMeshToAbsolute(res.landmarks, cx, cy, size, theta),
+      score: res.score,
+    );
   }
 
   /// Eye crop extraction (warpAffine) is done serially to avoid opencv_dart
   /// freeze issues, but TFLite inference runs in parallel for performance.
   ///
-  /// Eye ROIs are computed using the same geometry as
-  /// [FaceDetector.eyeRoisFromMesh] to keep iris alignment consistent between
-  /// the public API and the isolate path.
+  /// Eye ROIs come from the shared [geom.eyeRoisFromMesh], the same function
+  /// backing [FaceDetector.eyeRoisFromMesh], so iris alignment cannot drift
+  /// between the public API and the isolate path.
   Future<List<Point>> _irisFromMesh(cv.Mat image, List<Point> meshAbs) async {
     if (_irisLeft == null || _irisRight == null) return <Point>[];
     if (meshAbs.length < 468) return <Point>[];
 
-    List<AlignedRoi> roisFromMesh(List<Point> mesh) {
-      AlignedRoi fromCorners(int a, int b) {
-        final p0 = mesh[a];
-        final p1 = mesh[b];
-        final cx = (p0.x + p1.x) * 0.5;
-        final cy = (p0.y + p1.y) * 0.5;
-        final dx = p1.x - p0.x;
-        final dy = p1.y - p0.y;
-        final eyeDist = math.sqrt(dx * dx + dy * dy);
-        return AlignedRoi(cx, cy, eyeDist * 2.3, math.atan2(dy, dx));
-      }
-
-      return [fromCorners(33, 133), fromCorners(362, 263)];
-    }
-
-    final List<AlignedRoi> rois = roisFromMesh(meshAbs);
+    final List<AlignedRoi> rois = geom.eyeRoisFromMesh(meshAbs);
     if (rois.length < 2) return <Point>[];
 
+    // Eye crops are warped straight to the iris model's input resolution
+    // (single resample); the right-eye flip below then runs on the small
+    // crop. Flip-then-resize and resize-then-flip sample identically, so
+    // this matches the previous full-size-crop behavior.
+    final int irisInputSize = _irisLeft!.inputWidth;
     final cv.Mat? leftCrop = extractAlignedSquare(
       image,
       rois[0].cx,
       rois[0].cy,
       rois[0].size,
       rois[0].theta,
+      outSize: irisInputSize,
     );
     final cv.Mat? rightCropRaw = extractAlignedSquare(
       image,
@@ -369,6 +555,7 @@ class _FaceDetectorCore {
       rois[1].cy,
       rois[1].size,
       rois[1].theta,
+      outSize: irisInputSize,
     );
 
     if (leftCrop == null || rightCropRaw == null) {
@@ -391,8 +578,16 @@ class _FaceDetectorCore {
       rightCrop.dispose();
     }
 
-    final leftAbs = _transformIrisToAbsolute(results[0], rois[0], false);
-    final rightAbs = _transformIrisToAbsolute(results[1], rois[1], true);
+    final leftAbs = geom.transformIrisNormToAbsolute(
+      results[0],
+      rois[0],
+      false,
+    );
+    final rightAbs = geom.transformIrisNormToAbsolute(
+      results[1],
+      rois[1],
+      true,
+    );
 
     return <Point>[
       for (final p in leftAbs) Point(p[0], p[1], p[2]),
@@ -419,10 +614,12 @@ class _FaceDetectorCore {
     _meshPool = null;
     d(() => _irisLeft?.dispose());
     d(() => _irisRight?.dispose());
+    d(() => _blendshapes?.dispose());
     d(() => _embedding?.dispose());
     _detector = null;
     _irisLeft = null;
     _irisRight = null;
+    _blendshapes = null;
     _embedding = null;
   }
 

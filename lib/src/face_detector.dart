@@ -61,7 +61,7 @@ class FaceDetector {
   ///
   /// Downstream caches should include this value in their lookup key so
   /// stored results are ignored after an upgrade that changes behavior.
-  static const String modelVersion = '1.0.0';
+  static const String modelVersion = '1.1.1';
 
   /// Creates a new face detector instance.
   ///
@@ -87,6 +87,14 @@ class FaceDetector {
     int meshPoolSize = 3,
     bool withSegmentation = false,
     SegmentationConfig? segmentationConfig,
+    bool useCompiledModel = false,
+    Set<Accelerator> accelerators = const {Accelerator.gpu, Accelerator.cpu},
+    Precision precision = Precision.fp32,
+    double minScore = 0.0,
+    double minFaceSize = 0.0,
+    double minFacePresenceConfidence = kDefaultMinFacePresenceConfidence,
+    bool enableTracking = false,
+    int maxMissedFrames = kDefaultMaxMissedFrames,
     ModelBytesLoader? loadModelBytes,
     // Web-only knobs; accepted here for API parity but ignored on native.
     bool useLiteRt = false,
@@ -99,6 +107,14 @@ class FaceDetector {
       meshPoolSize: meshPoolSize,
       withSegmentation: withSegmentation,
       segmentationConfig: segmentationConfig,
+      useCompiledModel: useCompiledModel,
+      accelerators: accelerators,
+      precision: precision,
+      minScore: minScore,
+      minFaceSize: minFaceSize,
+      minFacePresenceConfidence: minFacePresenceConfidence,
+      enableTracking: enableTracking,
+      maxMissedFrames: maxMissedFrames,
       loadModelBytes: loadModelBytes,
     );
     return detector;
@@ -107,6 +123,88 @@ class FaceDetector {
   _FaceDetectorWorker? _worker;
   IsolateRpcClient? _segmentationRpc;
   bool _segmentationInitialized = false;
+  bool _useCompiledModel = false;
+  Set<Accelerator> _accelerators = const {Accelerator.gpu, Accelerator.cpu};
+  Precision _precision = Precision.fp32;
+  double _minScore = 0.0;
+  double _minFaceSize = 0.0;
+  double _minFacePresenceConfidence = kDefaultMinFacePresenceConfidence;
+  final TemporalTrackingController _tracking = TemporalTrackingController();
+
+  /// Minimum detection confidence (0.0 to 1.0) a face must have to be returned.
+  ///
+  /// Configured via [create]/[initialize]. Defaults to 0.0 (no additional
+  /// filtering). Because the detector already discards candidates below its
+  /// internal confidence floor (0.5), values at or below that floor have no
+  /// effect; only values above it tighten the results further.
+  double get minScore => _minScore;
+
+  /// Minimum face size a detection must have to be returned, expressed as face
+  /// width divided by image width (0.0 to 1.0), matching Google ML Kit's
+  /// `minFaceSize`.
+  ///
+  /// Configured via [create]/[initialize]. Defaults to 0.0 (no filtering).
+  double get minFaceSize => _minFaceSize;
+
+  /// Minimum face-presence confidence (0.0 to 1.0) a face must have to be
+  /// returned, gating the mesh model's "face flag" output ([Face.meshScore]).
+  ///
+  /// This is MediaPipe's `min_face_presence_confidence`, the second-stage check
+  /// that rejects first-stage detections the landmark model does not confirm as
+  /// a face (a common source of false positives such as a hand or palm).
+  /// Configured via [create]/[initialize]. Defaults to
+  /// [kDefaultMinFacePresenceConfidence] (0.5), matching MediaPipe. Only
+  /// applies in `standard`/`full` modes, where a mesh (and thus a presence
+  /// score) is computed; in `fast` mode there is no mesh, so it has no effect.
+  /// Pass 0.0 to disable.
+  double get minFacePresenceConfidence => _minFacePresenceConfidence;
+
+  /// Applies the configured [minScore]/[minFaceSize]/[minFacePresenceConfidence]
+  /// gates to [faces].
+  List<Face> _applyGates(List<Face> faces) => applyFaceGates(
+    faces,
+    minScore: _minScore,
+    minFaceSize: _minFaceSize,
+    minFacePresenceConfidence: _minFacePresenceConfidence,
+  );
+
+  /// Whether temporal IDs are assigned to faces across sequential calls.
+  bool get isTrackingEnabled => _tracking.isEnabled;
+
+  /// Processed frames a tracked face may go undetected before its
+  /// `Face.trackingId` is retired.
+  ///
+  /// Configured via [create]/[initialize]. Defaults to
+  /// [kDefaultMaxMissedFrames] (3). Only meaningful while tracking is enabled.
+  int get maxMissedFrames => _tracking.maxMissedFrames;
+
+  /// Clears all temporal face associations and restarts ID allocation.
+  ///
+  /// Call this when switching cameras, video files, or otherwise changing to
+  /// an unrelated image sequence. Tracking is geometric and short-lived; it
+  /// is not face recognition.
+  void resetTracking() => _tracking.reset();
+
+  Future<T> _runTrackingSequenced<T>(
+    Future<T> Function() operation,
+    T Function(T value) attachTracking,
+  ) => _tracking.run(operation, attachTracking);
+
+  Future<List<Face>> _runTrackedDetection(
+    Future<List<Face>> Function() operation,
+  ) => _runTrackingSequenced<List<Face>>(operation, _tracking.attachFaces);
+
+  Future<DetectionWithSegmentationResult> _runTrackedCombinedDetection(
+    Future<DetectionWithSegmentationResult> Function() operation,
+  ) => _runTrackingSequenced<DetectionWithSegmentationResult>(
+    operation,
+    (DetectionWithSegmentationResult result) => DetectionWithSegmentationResult(
+      faces: _tracking.attachFaces(result.faces),
+      segmentationMask: result.segmentationMask,
+      detectionTimeMs: result.detectionTimeMs,
+      segmentationTimeMs: result.segmentationTimeMs,
+    ),
+  );
 
   /// Returns true if all models are loaded and ready for inference.
   ///
@@ -135,15 +233,50 @@ class FaceDetector {
   /// to have their meshes computed in parallel. Increase for better multi-face
   /// performance (at the cost of ~7-10MB memory per additional instance).
   ///
-  /// The [performanceConfig] parameter controls hardware acceleration delegates.
-  /// By default, auto mode selects the optimal delegate per platform:
-  /// - iOS: Metal GPU delegate
-  /// - Android/macOS/Linux/Windows: XNNPACK (2-5x SIMD acceleration)
+  /// The [performanceConfig] parameter controls classic Interpreter hardware
+  /// acceleration delegates when [useCompiledModel] is false.
   ///
   /// The [withSegmentation] flag initializes the segmentation model at the same
   /// time, avoiding an extra model-load step later. Pass [segmentationConfig]
   /// to customize segmentation behaviour.
   ///
+  /// The [useCompiledModel] flag opts into the LiteRT CompiledModel engine for
+  /// the face detection, mesh, iris, embedding, and segmentation models (GPU
+  /// with CPU fallback, async dispatch). It defaults to false, which uses the
+  /// classic Interpreter. Use [accelerators] and [precision] to control the
+  /// CompiledModel backend. If a segmentation model fails to compile on the
+  /// current platform's LiteRT runtime, the segmentation isolate falls back to
+  /// the Interpreter and prints a debug message.
+  ///
+  /// The [minScore], [minFaceSize] and [minFacePresenceConfidence] parameters
+  /// gate which detections are returned. [minScore] drops faces below a
+  /// confidence threshold; note the detector already applies an internal floor
+  /// of 0.5, so only values above 0.5 tighten results further. [minFaceSize]
+  /// drops faces whose width, as a fraction of the image width, is below the
+  /// threshold (matching Google ML Kit's `minFaceSize`); both default to 0.0
+  /// (no filtering). [minFacePresenceConfidence] drops faces whose mesh
+  /// "face flag" ([Face.meshScore]) is below the threshold, matching MediaPipe's
+  /// `min_face_presence_confidence`; it defaults to
+  /// [kDefaultMinFacePresenceConfidence] (0.5) and only applies in
+  /// `standard`/`full` modes (there is no mesh in `fast` mode). All three must
+  /// be in the inclusive range `[0.0, 1.0]`, or [ArgumentError] is thrown.
+  /// [minScore]/[minFaceSize] failures are dropped right after the detector
+  /// stage, before the per-face mesh, iris and blendshape stages run;
+  /// [minFacePresenceConfidence] failures are dropped right after the mesh
+  /// stage, before iris and blendshape run, so in every case the gates also
+  /// skip the corresponding per-face landmark cost.
+  ///
+  /// Set [enableTracking] to true to assign a stable `Face.trackingId` across
+  /// sequential frames. Tracking-enabled detection calls are processed in
+  /// invocation order. IDs survive brief detector dropouts and can be cleared
+  /// with [resetTracking]. Tracking uses box motion, not face recognition.
+  ///
+  /// [maxMissedFrames] sets how many processed frames a face may go undetected
+  /// before its ID is retired, defaulting to [kDefaultMaxMissedFrames] (3).
+  /// It counts frames the detector actually ran, not wall-clock time and not
+  /// camera frames dropped before they reached the detector, so raise it when
+  /// frames are processed far apart. Negative values throw [ArgumentError].
+  /// Only meaningful when [enableTracking] is true.
   /// The [loadModelBytes] callback, when provided, sources every model's raw
   /// TFLite bytes instead of the bundled package assets. It receives the bare
   /// model file name (for example `face_landmark.tflite`) and must return the
@@ -152,13 +285,17 @@ class FaceDetector {
   ///
   /// Example:
   /// ```dart
-  /// // Default (auto mode - optimal for each platform)
+  /// // Default: classic Interpreter.
   /// final detector = FaceDetector();
   /// await detector.initialize();
   ///
-  /// // Force CPU-only execution
+  /// // Opt into LiteRT CompiledModel (GPU with CPU fallback).
+  /// await detector.initialize(useCompiledModel: true);
+  ///
+  /// // CompiledModel, CPU only.
   /// await detector.initialize(
-  ///   performanceConfig: PerformanceConfig.disabled,
+  ///   useCompiledModel: true,
+  ///   accelerators: {Accelerator.cpu},
   /// );
   ///
   /// // Include segmentation from the start
@@ -170,6 +307,14 @@ class FaceDetector {
     int meshPoolSize = 3,
     bool withSegmentation = false,
     SegmentationConfig? segmentationConfig,
+    bool useCompiledModel = false,
+    Set<Accelerator> accelerators = const {Accelerator.gpu, Accelerator.cpu},
+    Precision precision = Precision.fp32,
+    double minScore = 0.0,
+    double minFaceSize = 0.0,
+    double minFacePresenceConfidence = kDefaultMinFacePresenceConfidence,
+    bool enableTracking = false,
+    int maxMissedFrames = kDefaultMaxMissedFrames,
     ModelBytesLoader? loadModelBytes,
     // Web-only knobs; accepted here for API parity but ignored on native.
     bool useLiteRt = false,
@@ -178,6 +323,25 @@ class FaceDetector {
     if (isReady) {
       throw StateError('FaceDetector already initialized');
     }
+    // Validate gates before loading any model so bad configuration fails fast.
+    // Ordered after the isReady check so a double-initialize still throws the
+    // documented StateError regardless of the argument values.
+    validateFaceGates(
+      minScore: minScore,
+      minFaceSize: minFaceSize,
+      minFacePresenceConfidence: minFacePresenceConfidence,
+    );
+    validateTrackingConfig(maxMissedFrames: maxMissedFrames);
+    _useCompiledModel = useCompiledModel;
+    _accelerators = accelerators;
+    _precision = precision;
+    _minScore = minScore;
+    _minFaceSize = minFaceSize;
+    _minFacePresenceConfidence = minFacePresenceConfidence;
+    _tracking.configure(
+      enabled: enableTracking,
+      maxMissedFrames: maxMissedFrames,
+    );
 
     final worker = _FaceDetectorWorker();
     IsolateRpcClient? segmentationRpc;
@@ -188,6 +352,7 @@ class FaceDetector {
         _loadModelBytes(kFaceLandmarkModel, loadModelBytes),
         _loadModelBytes(kIrisLandmarkModel, loadModelBytes),
         _loadModelBytes(kEmbeddingModel, loadModelBytes),
+        _loadModelBytes(kFaceBlendshapesModel, loadModelBytes),
       ];
 
       if (withSegmentation) {
@@ -204,13 +369,20 @@ class FaceDetector {
         faceLandmarkBytes: results[1],
         irisLandmarkBytes: results[2],
         embeddingBytes: results[3],
+        faceBlendshapesBytes: results[4],
         model: model,
         performanceConfig: performanceConfig,
         meshPoolSize: meshPoolSize,
+        useCompiledModel: useCompiledModel,
+        accelerators: accelerators,
+        precision: precision,
+        minScore: minScore,
+        minFaceSize: minFaceSize,
+        minFacePresenceConfidence: minFacePresenceConfidence,
       );
 
-      if (withSegmentation && results.length > 4) {
-        final segBytes = results[4];
+      if (withSegmentation && results.length > 5) {
+        final segBytes = results[5];
         final config = segmentationConfig ?? SegmentationConfig.safe;
         segmentationRpc = IsolateRpcClient();
         await _spawnSegmentationIsolate(
@@ -224,9 +396,11 @@ class FaceDetector {
       _worker = worker;
       _segmentationRpc = segmentationRpc;
     } catch (e) {
-      segmentationRpc?.failAllAndDispose(disposeOp: 'dispose');
+      await segmentationRpc?.disposeGracefully(disposeOp: 'dispose');
       if (worker.isReady) {
-        await worker.dispose();
+        // Graceful: let the detection isolate free its native models instead of
+        // being force-killed mid-cleanup (the init-failure path leaked them).
+        await worker.disposeGracefully();
       }
       _segmentationInitialized = false;
       rethrow;
@@ -270,10 +444,14 @@ class FaceDetector {
   /// ```
   Future<void> initializeSegmentation({
     SegmentationConfig? config,
+    Set<Accelerator>? accelerators,
+    Precision? precision,
     ModelBytesLoader? loadModelBytes,
   }) async {
     _requireReady();
     if (_segmentationInitialized) return;
+    if (accelerators != null) _accelerators = accelerators;
+    if (precision != null) _precision = precision;
     final effectiveConfig = config ?? SegmentationConfig.safe;
     final segModelFile = segmentationModelFile(effectiveConfig.model);
     final segmentationRpc = IsolateRpcClient();
@@ -287,7 +465,7 @@ class FaceDetector {
       _segmentationRpc = segmentationRpc;
       _segmentationInitialized = true;
     } catch (_) {
-      segmentationRpc.failAllAndDispose(disposeOp: 'dispose');
+      await segmentationRpc.disposeGracefully(disposeOp: 'dispose');
       rethrow;
     }
   }
@@ -311,14 +489,25 @@ class FaceDetector {
     FaceDetectionMode mode = FaceDetectionMode.full,
   }) async {
     _requireReady();
-    final List<dynamic> result = await _sendDetectionRequest<List<dynamic>>(
-      'detect',
-      {
+    return _runTrackedDetection(
+      () => _detectFacesFromBytesUntracked(imageBytes, mode),
+    );
+  }
+
+  Future<List<Face>> _detectFacesFromBytesUntracked(
+    Uint8List imageBytes,
+    FaceDetectionMode mode,
+  ) async {
+    final List<dynamic> result;
+    try {
+      result = await _sendDetectionRequest<List<dynamic>>('detect', {
         'bytes': TransferableTypedData.fromList([imageBytes]),
         'mode': mode.name,
-      },
-    );
-    return _deserializeFacesFast(result);
+      });
+    } catch (e) {
+      rethrowOrFormatException(e, imageBytes);
+    }
+    return _applyGates(_deserializeFacesFast(result));
   }
 
   /// Deprecated alias for [detectFacesFromBytes].
@@ -363,8 +552,13 @@ class FaceDetector {
     String path, {
     FaceDetectionMode mode = FaceDetectionMode.full,
   }) async {
-    final bytes = await File(path).readAsBytes();
-    return detectFacesFromBytes(bytes, mode: mode);
+    return _runTrackedDetection(() async {
+      final bytes = await File(path).readAsBytes();
+      // Preserve the previous error ordering: filepath I/O happens before the
+      // detector readiness check performed by detectFacesFromBytes.
+      _requireReady();
+      return _detectFacesFromBytesUntracked(bytes, mode);
+    });
   }
 
   /// Detects faces in a pre-decoded [cv.Mat] image.
@@ -409,17 +603,19 @@ class FaceDetector {
     FaceDetectionMode mode = FaceDetectionMode.full,
   }) async {
     _requireReady();
-    final List<dynamic> result = await _sendDetectionRequest<List<dynamic>>(
-      'detectMat',
-      {
-        'bytes': TransferableTypedData.fromList([bytes]),
-        'width': width,
-        'height': height,
-        'matType': matType,
-        'mode': mode.name,
-      },
-    );
-    return _deserializeFacesFast(result);
+    return _runTrackedDetection(() async {
+      final List<dynamic> result = await _sendDetectionRequest<List<dynamic>>(
+        'detectMat',
+        {
+          'bytes': TransferableTypedData.fromList([bytes]),
+          'width': width,
+          'height': height,
+          'matType': matType,
+          'mode': mode.name,
+        },
+      );
+      return _applyGates(_deserializeFacesFast(result));
+    });
   }
 
   /// Detects faces directly from a [CameraFrame] produced by
@@ -437,11 +633,13 @@ class FaceDetector {
     int? maxDim,
   }) async {
     _requireReady();
-    final List<dynamic> result = await _sendDetectionRequest<List<dynamic>>(
-      'detectCameraFrame',
-      _cameraFrameFields(frame, {'mode': mode.name, 'maxDim': maxDim}),
-    );
-    return _deserializeFacesFast(result);
+    return _runTrackedDetection(() async {
+      final List<dynamic> result = await _sendDetectionRequest<List<dynamic>>(
+        'detectCameraFrame',
+        _cameraFrameFields(frame, {'mode': mode.name, 'maxDim': maxDim}),
+      );
+      return _applyGates(_deserializeFacesFast(result));
+    });
   }
 
   /// One-call wrapper for live camera streams: takes a `CameraImage`-shaped
@@ -455,9 +653,12 @@ class FaceDetector {
   /// shape.
   ///
   /// [isBgra] selects BGRA vs. RGBA for the desktop single-plane path; ignored
-  /// for YUV input (Android/iOS). Defaults to `true` on macOS (BGRA) and
-  /// `false` on Windows/Linux (RGBA). Only pass this explicitly if you are
-  /// using a non-standard camera plugin that delivers a different format.
+  /// for YUV input (Android/iOS). When omitted, the byte order is read from the
+  /// frame's `format.raw`: `'BGRA'` (camera_desktop 2.x on every desktop
+  /// platform) selects BGRA and `'RGBA'` (camera_desktop 1.x on Linux and
+  /// Windows) selects RGBA. Any other value falls back to BGRA on macOS and
+  /// RGBA elsewhere. Only pass this explicitly if you are using a non-standard
+  /// camera plugin that delivers a different format.
   ///
   /// Throws [StateError] if [initialize] has not been called successfully.
   Future<List<Face>> detectFacesFromCameraImage(
@@ -471,7 +672,7 @@ class FaceDetector {
     final frame = prepareCameraFrameFromImage(
       cameraImage,
       rotation: rotation,
-      isBgra: isBgra ?? Platform.isMacOS,
+      isBgra: isBgra,
     );
     if (frame == null) return const <Face>[];
     return detectFacesFromCameraFrame(frame, mode: mode, maxDim: maxDim);
@@ -496,14 +697,30 @@ class FaceDetector {
   /// ```
   Future<Float32List> getFaceEmbedding(Face face, Uint8List imageBytes) async {
     _requireReady();
-    final List<double> result = await _sendDetectionRequest<List<double>>(
-      'embedding',
-      {
-        'bytes': TransferableTypedData.fromList([imageBytes]),
-        'face': face.toMap(),
-      },
-    );
-    return Float32List.fromList(result);
+    final Object? result = await _sendDetectionRequest<Object?>('embedding', {
+      'bytes': TransferableTypedData.fromList([imageBytes]),
+      'eyes': _embeddingEyesPayload(face),
+    });
+    return result as Float32List;
+  }
+
+  /// Packs the two eye landmark points of [face] for the embedding RPC.
+  ///
+  /// The embedding alignment consumes only these two points (iris-refined
+  /// when the face has iris data, exactly what `face.landmarks` reports), so
+  /// sending four doubles avoids serializing the full face, mesh and iris
+  /// included, across the isolate boundary.
+  ///
+  /// Throws [StateError] when the face has no eye landmarks, matching the
+  /// error previously raised inside the isolate.
+  static Float64List _embeddingEyesPayload(Face face) {
+    final landmarks = face.landmarks;
+    final leftEye = landmarks.leftEye;
+    final rightEye = landmarks.rightEye;
+    if (leftEye == null || rightEye == null) {
+      throw StateError('Face must have left and right eye landmarks');
+    }
+    return Float64List.fromList([leftEye.x, leftEye.y, rightEye.x, rightEye.y]);
   }
 
   /// Generates a face embedding from an image file at [path].
@@ -536,17 +753,17 @@ class FaceDetector {
     int matType = 16,
   }) async {
     _requireReady();
-    final List<double> result = await _sendDetectionRequest<List<double>>(
+    final Object? result = await _sendDetectionRequest<Object?>(
       'embeddingMat',
       {
         'bytes': TransferableTypedData.fromList([bytes]),
         'width': width,
         'height': height,
         'matType': matType,
-        'face': face.toMap(),
+        'eyes': _embeddingEyesPayload(face),
       },
     );
-    return Float32List.fromList(result);
+    return result as Float32List;
   }
 
   /// Generates a face embedding from a pre-decoded [cv.Mat] image.
@@ -584,17 +801,32 @@ class FaceDetector {
     Uint8List imageBytes,
   ) async {
     _requireReady();
+    // Four doubles per face. A face whose eye landmarks are unavailable is
+    // marked with a NaN quad and comes back as a null entry, matching the
+    // previous behavior where the per-face failure happened in the isolate.
+    final Float64List eyes = Float64List(faces.length * 4);
+    for (int i = 0; i < faces.length; i++) {
+      try {
+        eyes.setRange(i * 4, i * 4 + 4, _embeddingEyesPayload(faces[i]));
+      } catch (_) {
+        // Preserve the batch API's per-face failure contract for malformed
+        // caller-constructed Face objects as well as missing image metadata.
+        // The previous isolate-side implementation caught every per-face
+        // extraction failure and returned null for that entry.
+        eyes[i * 4] = double.nan;
+        eyes[i * 4 + 1] = double.nan;
+        eyes[i * 4 + 2] = double.nan;
+        eyes[i * 4 + 3] = double.nan;
+      }
+    }
     final List<dynamic> result = await _sendDetectionRequest<List<dynamic>>(
       'embeddings',
       {
         'bytes': TransferableTypedData.fromList([imageBytes]),
-        'faces': faces.map((f) => f.toMap()).toList(),
+        'eyes': eyes,
       },
     );
-    return result.map((dynamic item) {
-      if (item == null) return null;
-      return Float32List.fromList((item as List).cast<double>());
-    }).toList();
+    return result.map((dynamic item) => item as Float32List?).toList();
   }
 
   /// Compares two face embeddings and returns a cosine similarity score.
@@ -690,18 +922,20 @@ class FaceDetector {
   }) {
     _requireReady();
     _requireSegmentationReady();
-    return _detectAndSegmentImpl(
-      detectOp: 'detect',
-      detectFields: {
-        'bytes': TransferableTypedData.fromList([imageBytes]),
-        'mode': mode.name,
-      },
-      segmentOp: 'segment',
-      segmentFields: {
-        'bytes': TransferableTypedData.fromList([imageBytes]),
-        'outputFormat': outputFormat.index,
-        'binaryThreshold': binaryThreshold,
-      },
+    return _runTrackedCombinedDetection(
+      () => _detectAndSegmentImpl(
+        detectOp: 'detect',
+        detectFields: {
+          'bytes': TransferableTypedData.fromList([imageBytes]),
+          'mode': mode.name,
+        },
+        segmentOp: 'segment',
+        segmentFields: {
+          'bytes': TransferableTypedData.fromList([imageBytes]),
+          'outputFormat': outputFormat.index,
+          'binaryThreshold': binaryThreshold,
+        },
+      ),
     );
   }
 
@@ -717,24 +951,26 @@ class FaceDetector {
     _requireReady();
     _requireSegmentationReady();
     final f = _extractMatFields(image);
-    return _detectAndSegmentImpl(
-      detectOp: 'detectMat',
-      detectFields: {
-        'bytes': TransferableTypedData.fromList([f.data]),
-        'width': f.width,
-        'height': f.height,
-        'matType': f.matType,
-        'mode': mode.name,
-      },
-      segmentOp: 'segmentMat',
-      segmentFields: {
-        'bytes': TransferableTypedData.fromList([f.data]),
-        'width': f.width,
-        'height': f.height,
-        'matType': f.matType,
-        'outputFormat': outputFormat.index,
-        'binaryThreshold': binaryThreshold,
-      },
+    return _runTrackedCombinedDetection(
+      () => _detectAndSegmentImpl(
+        detectOp: 'detectMat',
+        detectFields: {
+          'bytes': TransferableTypedData.fromList([f.data]),
+          'width': f.width,
+          'height': f.height,
+          'matType': f.matType,
+          'mode': mode.name,
+        },
+        segmentOp: 'segmentMat',
+        segmentFields: {
+          'bytes': TransferableTypedData.fromList([f.data]),
+          'width': f.width,
+          'height': f.height,
+          'matType': f.matType,
+          'outputFormat': outputFormat.index,
+          'binaryThreshold': binaryThreshold,
+        },
+      ),
     );
   }
 
@@ -781,18 +1017,20 @@ class FaceDetector {
   }) {
     _requireReady();
     _requireSegmentationReady();
-    return _detectAndSegmentImpl(
-      detectOp: 'detectCameraFrame',
-      detectFields: _cameraFrameFields(frame, {
-        'mode': mode.name,
-        'maxDim': maxDim,
-      }),
-      segmentOp: 'segmentCameraFrame',
-      segmentFields: _cameraFrameFields(frame, {
-        'outputFormat': outputFormat.index,
-        'binaryThreshold': binaryThreshold,
-        'maxDim': maxDim,
-      }),
+    return _runTrackedCombinedDetection(
+      () => _detectAndSegmentImpl(
+        detectOp: 'detectCameraFrame',
+        detectFields: _cameraFrameFields(frame, {
+          'mode': mode.name,
+          'maxDim': maxDim,
+        }),
+        segmentOp: 'segmentCameraFrame',
+        segmentFields: _cameraFrameFields(frame, {
+          'outputFormat': outputFormat.index,
+          'binaryThreshold': binaryThreshold,
+          'maxDim': maxDim,
+        }),
+      ),
     );
   }
 
@@ -806,20 +1044,8 @@ class FaceDetector {
   /// - Right eye: points 362 (inner corner) and 263 (outer corner)
   ///
   /// Returns a list of two [AlignedRoi] objects: `[left eye, right eye]`.
-  List<AlignedRoi> eyeRoisFromMesh(List<Point> meshAbs) {
-    AlignedRoi fromCorners(int a, int b) {
-      final Point p0 = meshAbs[a];
-      final Point p1 = meshAbs[b];
-      final double cx = (p0.x + p1.x) * 0.5;
-      final double cy = (p0.y + p1.y) * 0.5;
-      final double dx = p1.x - p0.x;
-      final double dy = p1.y - p0.y;
-      final double eyeDist = math.sqrt(dx * dx + dy * dy);
-      return AlignedRoi(cx, cy, eyeDist * 2.3, math.atan2(dy, dx));
-    }
-
-    return [fromCorners(33, 133), fromCorners(362, 263)];
-  }
+  List<AlignedRoi> eyeRoisFromMesh(List<Point> meshAbs) =>
+      geom.eyeRoisFromMesh(meshAbs);
 
   /// Splits a concatenated list of mesh points into individual face meshes.
   ///
@@ -846,15 +1072,24 @@ class FaceDetector {
   /// After calling dispose, you must call [initialize] again before
   /// running any detections.
   Future<void> dispose() async {
+    // Flip ALL ready-state synchronously (before any await) so an un-awaited
+    // dispose() immediately reports not-ready: a later call throws StateError
+    // via the _require* guards instead of a null-check TypeError on a
+    // half-torn-down handle, and a second dispose() is a no-op rather than
+    // disposing the same worker twice.
     final segmentationRpc = _segmentationRpc;
-    _segmentationRpc = null;
-    segmentationRpc?.failAllAndDispose(disposeOp: 'dispose');
-    _segmentationInitialized = false;
-
     final worker = _worker;
+    _segmentationRpc = null;
+    _segmentationInitialized = false;
     _worker = null;
+    _tracking.configure(enabled: false);
+
+    await segmentationRpc?.disposeGracefully(disposeOp: 'dispose');
     if (worker != null && worker.isReady) {
-      await worker.dispose();
+      // Graceful shutdown: await the isolate's dispose ack before force-killing
+      // so it can free its native TFLite interpreters instead of being reaped
+      // mid-cleanup by Isolate.kill(priority: immediate).
+      await worker.disposeGracefully();
     }
   }
 
@@ -892,6 +1127,9 @@ class FaceDetector {
         validateModel: config.validateModel,
         modelName: segmentationModelFile(effectiveModel),
         modelIndex: effectiveModel.index,
+        useCompiledModel: _useCompiledModel,
+        acceleratorIndices: _accelerators.map((a) => a.index).toList(),
+        precisionIndex: _precision.index,
       ),
       debugName: 'FaceDetector.segmentation',
     );
@@ -913,10 +1151,6 @@ class FaceDetector {
     String operation,
     Map<String, dynamic> params,
   ) => _segmentationRpc!.sendRequest<T>(operation, params);
-
-  static List<Face> _deserializeFaces(List<dynamic> result) => result
-      .map((map) => Face.fromMap(Map<String, dynamic>.from(map as Map)))
-      .toList();
 
   static Float32List _packPoints(List<Point> points) {
     final buf = Float32List(points.length * 3);
@@ -949,8 +1183,13 @@ class FaceDetector {
       'imgH': f.originalSize.height,
       if (f.mesh != null)
         'mesh': TransferableTypedData.fromList([_packPoints(f.mesh!.points)]),
+      if (f.mesh?.score != null) 'meshScore': f.mesh!.score,
       if (f.irisPoints.isNotEmpty)
         'iris': TransferableTypedData.fromList([_packPoints(f.irisPoints)]),
+      // 52 floats (208 bytes) ride as a plain Float32List; too small to bother
+      // with zero-copy TransferableTypedData.
+      if (f.blendshapes != null)
+        'blendshape': Float32List.fromList(f.blendshapes!.scores),
     };
   }
 
@@ -974,17 +1213,29 @@ class FaceDetector {
       FaceMesh? mesh;
       final meshTd = map['mesh'] as TransferableTypedData?;
       if (meshTd != null) {
-        mesh = FaceMesh(_unpackPoints(meshTd.materialize().asFloat32List()));
+        // Zero-copy: hand the transferred packed buffer straight to the mesh;
+        // Point objects are only built if the caller actually reads them.
+        mesh = FaceMesh.packed(
+          meshTd.materialize().asFloat32List(),
+          score: (map['meshScore'] as num?)?.toDouble(),
+        );
       }
       List<Point> irisPoints = const [];
       final irisTd = map['iris'] as TransferableTypedData?;
       if (irisTd != null) {
         irisPoints = _unpackPoints(irisTd.materialize().asFloat32List());
       }
+      final blendshapeRaw = map['blendshape'];
+      final List<double>? blendshapeScores = blendshapeRaw is List<double>
+          ? blendshapeRaw
+          : (blendshapeRaw as List?)
+                ?.map((e) => (e as num).toDouble())
+                .toList();
       return Face(
         detection: detection,
         mesh: mesh,
         irises: irisPoints,
+        blendshapeScores: blendshapeScores,
         originalSize: imgSize,
       );
     }).toList();
@@ -997,7 +1248,7 @@ class FaceDetector {
     final int width = message['width'] as int;
     final int height = message['height'] as int;
     final int matTypeValue = message['matType'] as int;
-    return cv.Mat.fromList(height, width, cv.MatType(matTypeValue), bytes);
+    return matFromPackedBytes(height, width, cv.MatType(matTypeValue), bytes);
   }
 
   /// Builds the isolate-request field map for a [CameraFrame] payload, merged
@@ -1005,15 +1256,7 @@ class FaceDetector {
   Map<String, dynamic> _cameraFrameFields(
     CameraFrame frame,
     Map<String, dynamic> extra,
-  ) => {
-    'bytes': TransferableTypedData.fromList([frame.bytes]),
-    'width': frame.width,
-    'height': frame.height,
-    'strideCols': frame.strideCols,
-    'conversion': frame.conversion.index,
-    'rotation': frame.rotation?.index,
-    ...extra,
-  };
+  ) => cameraFrameRpcFields(frame, extra);
 
   /// Decodes a [CameraFrame] message into a 3-channel BGR [cv.Mat]. Runs
   /// inside the detection / segmentation isolate - all OpenCV work happens off
@@ -1029,121 +1272,40 @@ class FaceDetector {
   /// (`INTER_LINEAR`) interpolates each channel independently, and the
   /// BGRA→BGR conversion is a per-pixel alpha drop.
   static cv.Mat _matFromCameraFrameMessage(Map message, Uint8List bytes) {
-    final int width = message['width'] as int;
-    final int height = message['height'] as int;
-    final int strideCols = message['strideCols'] as int;
-    final conversion =
-        CameraFrameConversion.values[message['conversion'] as int];
-    final int? rotationIndex = message['rotation'] as int?;
-    final int? maxDim = message['maxDim'] as int?;
-
-    int? rotateFlag() {
-      if (rotationIndex == null) return null;
-      return switch (CameraFrameRotation.values[rotationIndex]) {
-        CameraFrameRotation.cw90 => cv.ROTATE_90_CLOCKWISE,
-        CameraFrameRotation.cw180 => cv.ROTATE_180,
-        CameraFrameRotation.cw270 => cv.ROTATE_90_COUNTERCLOCKWISE,
-      };
-    }
-
-    cv.Mat maybeResize(cv.Mat m) {
-      if (maxDim == null || (m.cols <= maxDim && m.rows <= maxDim)) return m;
-      final double scale = maxDim / (m.cols > m.rows ? m.cols : m.rows);
-      final resized = cv.resize(m, (
-        (m.cols * scale).toInt(),
-        (m.rows * scale).toInt(),
-      ), interpolation: cv.INTER_LINEAR);
-      m.dispose();
-      return resized;
-    }
-
-    cv.Mat maybeRotate(cv.Mat m) {
-      final flag = rotateFlag();
-      if (flag == null) return m;
-      final rotated = cv.rotate(m, flag);
-      m.dispose();
-      return rotated;
-    }
-
-    switch (conversion) {
-      case CameraFrameConversion.bgra2bgr:
-      case CameraFrameConversion.rgba2bgr:
-        final bgraOrRgba = cv.Mat.fromList(
-          height,
-          strideCols,
-          cv.MatType.CV_8UC4,
-          bytes,
-        );
-        // `cropped` is a view into bgraOrRgba when stride padding is present;
-        // track it so we only dispose intermediates we allocated.
-        cv.Mat current = strideCols != width
-            ? bgraOrRgba.region(cv.Rect(0, 0, width, height))
-            : bgraOrRgba;
-
-        // Resize on 4-channel BGRA (shrinks the buffer before cvtColor/rotate).
-        if (maxDim != null &&
-            (current.cols > maxDim || current.rows > maxDim)) {
-          final double scale =
-              maxDim /
-              (current.cols > current.rows ? current.cols : current.rows);
-          final resized = cv.resize(current, (
-            (current.cols * scale).toInt(),
-            (current.rows * scale).toInt(),
-          ), interpolation: cv.INTER_LINEAR);
-          if (!identical(current, bgraOrRgba)) current.dispose();
-          current = resized;
-        }
-
-        // Rotate on the (now small) 4-channel buffer.
-        final flag = rotateFlag();
-        if (flag != null) {
-          final rotated = cv.rotate(current, flag);
-          if (!identical(current, bgraOrRgba)) current.dispose();
-          current = rotated;
-        }
-
-        // cvtColor last, on the smallest + upright buffer.
-        final cvtCode = conversion == CameraFrameConversion.bgra2bgr
-            ? cv.COLOR_BGRA2BGR
-            : cv.COLOR_RGBA2BGR;
-        final bgr = cv.cvtColor(current, cvtCode);
-        if (!identical(current, bgraOrRgba)) current.dispose();
-        bgraOrRgba.dispose();
-        return bgr;
-
-      case CameraFrameConversion.yuv2bgrNv12:
-      case CameraFrameConversion.yuv2bgrNv21:
-      case CameraFrameConversion.yuv2bgrI420:
-        final yuvMat = cv.Mat.fromList(
-          height + height ~/ 2,
-          width,
-          cv.MatType.CV_8UC1,
-          bytes,
-        );
-        final cvtCode = switch (conversion) {
-          CameraFrameConversion.yuv2bgrNv12 => cv.COLOR_YUV2BGR_NV12,
-          CameraFrameConversion.yuv2bgrNv21 => cv.COLOR_YUV2BGR_NV21,
-          CameraFrameConversion.yuv2bgrI420 => cv.COLOR_YUV2BGR_I420,
-          _ => cv.COLOR_YUV2BGR_NV12,
-        };
-        // cvtColor must run first - the packed YUV layout can't be resized.
-        cv.Mat current = cv.cvtColor(yuvMat, cvtCode);
-        yuvMat.dispose();
-        // Then resize → rotate so rotate runs on the small buffer.
-        current = maybeResize(current);
-        current = maybeRotate(current);
-        return current;
-    }
+    return cameraFrameToBgrMat(
+      cameraFrameFromRpcMessage(message, bytes),
+      maxDim: message['maxDim'] as int?,
+    );
   }
 
   ({Uint8List data, int width, int height, int matType}) _extractMatFields(
     cv.Mat image,
-  ) => (
-    data: image.data,
-    width: image.cols,
-    height: image.rows,
-    matType: image.type.value,
-  );
+  ) {
+    // Mat.data ignores row stride, so a non-continuous Mat (e.g. an ROI view
+    // from region()) would ship scrambled pixels - pack it into a continuous
+    // copy first.
+    if (!image.isContinuous) {
+      final cv.Mat packed = image.clone();
+      try {
+        final Uint8List view = packed.data;
+        final Uint8List copy = Uint8List(view.length)..setAll(0, view);
+        return (
+          data: copy,
+          width: packed.cols,
+          height: packed.rows,
+          matType: packed.type.value,
+        );
+      } finally {
+        packed.dispose();
+      }
+    }
+    return (
+      data: image.data,
+      width: image.cols,
+      height: image.rows,
+      matType: image.type.value,
+    );
+  }
 
   Future<DetectionWithSegmentationResult> _detectAndSegmentImpl({
     required String detectOp,
@@ -1156,7 +1318,7 @@ class FaceDetector {
     final results = await Future.wait([
       _sendDetectionRequest<List<dynamic>>(detectOp, detectFields).then((r) {
         detectionStopwatch.stop();
-        return _deserializeFacesFast(r);
+        return _applyGates(_deserializeFacesFast(r));
       }),
       _sendSegmentationRequest<Map<String, dynamic>>(
         segmentOp,
@@ -1192,6 +1354,9 @@ class FaceDetector {
       final irisLandmarkBytes = data.irisLandmarkBytes
           .materialize()
           .asUint8List();
+      final faceBlendshapesBytes = data.faceBlendshapesBytes
+          .materialize()
+          .asUint8List();
       final embeddingBytes = data.embeddingBytes.materialize().asUint8List();
 
       final model = FaceDetectionModel.values.firstWhere(
@@ -1201,11 +1366,17 @@ class FaceDetector {
         (m) => m.name == data.performanceModeName,
       );
 
+      final Set<Accelerator> accelerators = data.acceleratorIndices
+          .map((i) => Accelerator.values[i])
+          .toSet();
+      final Precision precision = Precision.values[data.precisionIndex];
+
       core = _FaceDetectorCore();
       await core.initializeFromBuffers(
         faceDetectionBytes: faceDetectionBytes,
         faceLandmarkBytes: faceLandmarkBytes,
         irisLandmarkBytes: irisLandmarkBytes,
+        faceBlendshapesBytes: faceBlendshapesBytes,
         embeddingBytes: embeddingBytes,
         model: model,
         performanceConfig: PerformanceConfig(
@@ -1213,6 +1384,12 @@ class FaceDetector {
           numThreads: data.numThreads,
         ),
         meshPoolSize: data.meshPoolSize,
+        useCompiledModel: data.useCompiledModel,
+        accelerators: accelerators,
+        precision: precision,
+        minScore: data.minScore,
+        minFaceSize: data.minFaceSize,
+        minFacePresenceConfidence: data.minFacePresenceConfidence,
       );
 
       mainSendPort.send(workerReceivePort.sendPort);
@@ -1223,169 +1400,200 @@ class FaceDetector {
       return;
     }
 
-    workerReceivePort.listen((message) async {
-      if (message is! Map) return;
+    // One-entry source-decode cache (issue #3): reuse the decoded source Mat
+    // across a detect+embedding pair on the same encoded bytes — e.g. a
+    // single-face photo whose embedding is requested right after detection —
+    // avoiding a second full decode of the same image (~16 ms at 12 MP). The
+    // Mat-bytes paths (detectMat/embeddingMat) don't decode and never touch
+    // this cache, so intervening warped-frame detections can't evict it.
+    cv.Mat? cachedSrcMat;
+    Uint8List? cachedSrcBytes;
 
-      final int? id = message['id'] as int?;
-      final String? op = message['op'] as String?;
-
-      if (id == null || op == null) return;
-
-      try {
-        switch (op) {
-          case 'detect':
-            if (core == null) {
-              mainSendPort.send({
-                'id': id,
-                'error': 'FaceDetectorCore not initialized in isolate',
-              });
-              return;
-            }
-            final Uint8List imageBytes = _extractBytes(message);
-            final mode = FaceDetectionMode.values.firstWhere(
-              (m) => m.name == message['mode'] as String,
-            );
-            final cv.Mat mat = cv.imdecode(imageBytes, cv.IMREAD_COLOR);
-            try {
-              final faces = await core!.detectFacesDirect(mat, mode: mode);
-              mainSendPort.send({
-                'id': id,
-                'result': faces.map(_faceToFastMap).toList(),
-              });
-            } finally {
-              mat.dispose();
-            }
-
-          case 'detectMat':
-            if (core == null) {
-              mainSendPort.send({
-                'id': id,
-                'error': 'FaceDetectorCore not initialized in isolate',
-              });
-              return;
-            }
-            final Uint8List matBytes = _extractBytes(message);
-            final mode = FaceDetectionMode.values.firstWhere(
-              (m) => m.name == message['mode'] as String,
-            );
-            final mat = _matFromMessage(message, matBytes);
-            try {
-              final faces = await core!.detectFacesDirect(mat, mode: mode);
-              mainSendPort.send({
-                'id': id,
-                'result': faces.map(_faceToFastMap).toList(),
-              });
-            } finally {
-              mat.dispose();
-            }
-
-          case 'detectCameraFrame':
-            if (core == null) {
-              mainSendPort.send({
-                'id': id,
-                'error': 'FaceDetectorCore not initialized in isolate',
-              });
-              return;
-            }
-            final Uint8List frameBytes = _extractBytes(message);
-            final mode = FaceDetectionMode.values.firstWhere(
-              (m) => m.name == message['mode'] as String,
-            );
-            final frameMat = _matFromCameraFrameMessage(message, frameBytes);
-            try {
-              final faces = await core!.detectFacesDirect(frameMat, mode: mode);
-              mainSendPort.send({
-                'id': id,
-                'result': faces.map(_faceToFastMap).toList(),
-              });
-            } finally {
-              frameMat.dispose();
-            }
-
-          case 'embedding':
-            if (core == null || !core!.isEmbeddingReady) {
-              mainSendPort.send({
-                'id': id,
-                'error': 'Embedding not initialized in isolate',
-              });
-              return;
-            }
-            final Uint8List imageBytes = _extractBytes(message);
-            final face = Face.fromMap(
-              Map<String, dynamic>.from(message['face'] as Map),
-            );
-            final cv.Mat mat = cv.imdecode(imageBytes, cv.IMREAD_COLOR);
-            try {
-              final embedding = await core!.getFaceEmbeddingDirect(face, mat);
-              mainSendPort.send({'id': id, 'result': embedding.toList()});
-            } finally {
-              mat.dispose();
-            }
-
-          case 'embeddingMat':
-            if (core == null || !core!.isEmbeddingReady) {
-              mainSendPort.send({
-                'id': id,
-                'error': 'Embedding not initialized in isolate',
-              });
-              return;
-            }
-            final Uint8List embMatBytes = _extractBytes(message);
-            final embMatFace = Face.fromMap(
-              Map<String, dynamic>.from(message['face'] as Map),
-            );
-            final embMat = _matFromMessage(message, embMatBytes);
-            try {
-              final embedding = await core!.getFaceEmbeddingDirect(
-                embMatFace,
-                embMat,
-              );
-              mainSendPort.send({'id': id, 'result': embedding.toList()});
-            } finally {
-              embMat.dispose();
-            }
-
-          case 'embeddings':
-            if (core == null || !core!.isEmbeddingReady) {
-              mainSendPort.send({
-                'id': id,
-                'error': 'Embedding not initialized in isolate',
-              });
-              return;
-            }
-            final Uint8List imageBytes = _extractBytes(message);
-            final List<Face> faces = _deserializeFaces(
-              message['faces'] as List,
-            );
-            final cv.Mat image = cv.imdecode(imageBytes, cv.IMREAD_COLOR);
-            try {
-              final embeddings = <Float32List?>[];
-              for (final face in faces) {
-                try {
-                  embeddings.add(
-                    await core!.getFaceEmbeddingDirect(face, image),
-                  );
-                } catch (_) {
-                  embeddings.add(null);
-                }
-              }
-              mainSendPort.send({
-                'id': id,
-                'result': embeddings.map((e) => e?.toList()).toList(),
-              });
-            } finally {
-              image.dispose();
-            }
-
-          case 'dispose':
-            core?.dispose();
-            core = null;
-            workerReceivePort.close();
-        }
-      } catch (e, st) {
-        mainSendPort.send({'id': id, 'error': '$e\n$st'});
+    bool bytesEqual(Uint8List a, Uint8List b) {
+      if (identical(a, b)) return true;
+      if (a.length != b.length) return false;
+      for (int i = 0; i < a.length; i++) {
+        if (a[i] != b[i]) return false;
       }
-    });
+      return true;
+    }
+
+    // Returns the decoded source Mat for [bytes], reusing the cached one when
+    // the encoded bytes match. The returned Mat is owned by the cache, so
+    // callers must pass disposeMat: false. Throws on decode failure, matching
+    // the prior inline imdecode behavior.
+    cv.Mat decodeSourceCached(Uint8List bytes) {
+      final cached = cachedSrcMat;
+      final cachedBytes = cachedSrcBytes;
+      if (cached != null &&
+          cachedBytes != null &&
+          !cached.isEmpty &&
+          bytesEqual(bytes, cachedBytes)) {
+        return cached;
+      }
+      final mat = cv.imdecode(bytes, cv.IMREAD_COLOR);
+      if (mat.isEmpty) {
+        mat.dispose();
+        throwDecodeFailure();
+      }
+      cachedSrcMat?.dispose();
+      cachedSrcMat = mat;
+      cachedSrcBytes = bytes;
+      return mat;
+    }
+
+    FaceDetectionMode parseMode(Map message) => FaceDetectionMode.values
+        .firstWhere((m) => m.name == message['mode'] as String);
+
+    Future<Object?> runDetect(
+      _FaceDetectorCore c,
+      cv.Mat mat,
+      FaceDetectionMode mode, {
+      bool disposeMat = true,
+    }) async {
+      try {
+        final faces = await c.detectFacesDirect(mat, mode: mode);
+        return faces.map(_faceToFastMap).toList();
+      } finally {
+        if (disposeMat) mat.dispose();
+      }
+    }
+
+    Future<Object?> runEmbed(
+      _FaceDetectorCore c,
+      cv.Mat mat,
+      Float64List eyes, {
+      bool disposeMat = true,
+    }) async {
+      try {
+        // Float32List crosses the SendPort as typed data (no boxing).
+        return await c.getFaceEmbeddingFromEyesDirect(
+          Point(eyes[0], eyes[1]),
+          Point(eyes[2], eyes[3]),
+          mat,
+        );
+      } finally {
+        if (disposeMat) mat.dispose();
+      }
+    }
+
+    serveIsolateRpc(
+      mainSendPort: mainSendPort,
+      receivePort: workerReceivePort,
+      handlers: {
+        'detect': (message) {
+          final c = core;
+          if (c == null) {
+            throw IsolateRpcExactError(
+              'FaceDetectorCore not initialized in isolate',
+            );
+          }
+          final mode = parseMode(message);
+          // Cache the decoded source so a following 'embedding' on the same
+          // bytes can reuse it instead of decoding again.
+          final mat = decodeSourceCached(_extractBytes(message));
+          return runDetect(c, mat, mode, disposeMat: false);
+        },
+        'detectMat': (message) {
+          final c = core;
+          if (c == null) {
+            throw IsolateRpcExactError(
+              'FaceDetectorCore not initialized in isolate',
+            );
+          }
+          final mode = parseMode(message);
+          return runDetect(
+            c,
+            _matFromMessage(message, _extractBytes(message)),
+            mode,
+          );
+        },
+        'detectCameraFrame': (message) {
+          final c = core;
+          if (c == null) {
+            throw IsolateRpcExactError(
+              'FaceDetectorCore not initialized in isolate',
+            );
+          }
+          final mode = parseMode(message);
+          return runDetect(
+            c,
+            _matFromCameraFrameMessage(message, _extractBytes(message)),
+            mode,
+          );
+        },
+        'embedding': (message) {
+          final c = core;
+          if (c == null || !c.isEmbeddingReady) {
+            throw IsolateRpcExactError('Embedding not initialized in isolate');
+          }
+          // Reuse the source Mat decoded by the preceding 'detect' on the same
+          // bytes; falls back to a fresh decode (and caches it) on a miss.
+          final mat = decodeSourceCached(_extractBytes(message));
+          return runEmbed(
+            c,
+            mat,
+            message['eyes'] as Float64List,
+            disposeMat: false,
+          );
+        },
+        'embeddingMat': (message) {
+          final c = core;
+          if (c == null || !c.isEmbeddingReady) {
+            throw IsolateRpcExactError('Embedding not initialized in isolate');
+          }
+          return runEmbed(
+            c,
+            _matFromMessage(message, _extractBytes(message)),
+            message['eyes'] as Float64List,
+          );
+        },
+        'embeddings': (message) async {
+          final c = core;
+          if (c == null || !c.isEmbeddingReady) {
+            throw IsolateRpcExactError('Embedding not initialized in isolate');
+          }
+          // Four doubles per face; a NaN-marked quad is a face whose eye
+          // landmarks were unavailable on the main isolate and maps to a
+          // null entry, matching the previous per-face failure behavior.
+          final Float64List eyes = message['eyes'] as Float64List;
+          final cv.Mat image = cv.imdecode(
+            _extractBytes(message),
+            cv.IMREAD_COLOR,
+          );
+          try {
+            final embeddings = <Float32List?>[];
+            for (int i = 0; i + 3 < eyes.length; i += 4) {
+              if (eyes[i].isNaN) {
+                embeddings.add(null);
+                continue;
+              }
+              try {
+                embeddings.add(
+                  await c.getFaceEmbeddingFromEyesDirect(
+                    Point(eyes[i], eyes[i + 1]),
+                    Point(eyes[i + 2], eyes[i + 3]),
+                    image,
+                  ),
+                );
+              } catch (_) {
+                embeddings.add(null);
+              }
+            }
+            return embeddings;
+          } finally {
+            image.dispose();
+          }
+        },
+      },
+      onDispose: () async {
+        cachedSrcMat?.dispose();
+        cachedSrcMat = null;
+        cachedSrcBytes = null;
+        core?.dispose();
+        core = null;
+      },
+    );
   }
 
   /// Segmentation isolate entry point - handles selfie segmentation.
@@ -1418,7 +1626,26 @@ class FaceDetector {
         useIsolate: false,
       );
 
-      segmenter = await SelfieSegmentation.createFromBuffer(
+      if (data.useCompiledModel) {
+        final Set<Accelerator> accelerators = data.acceleratorIndices
+            .map((i) => Accelerator.values[i])
+            .toSet();
+        final Precision precision = Precision.values[data.precisionIndex];
+        try {
+          segmenter = await SelfieSegmentation.createCompiledFromBuffer(
+            modelBytes,
+            config: config,
+            accelerators: accelerators,
+            precision: precision,
+          );
+        } catch (e) {
+          debugPrint(
+            'face_detection_tflite: CompiledModel segmentation unavailable '
+            'for ${data.modelName}; falling back to Interpreter: $e',
+          );
+        }
+      }
+      segmenter ??= await SelfieSegmentation.createFromBuffer(
         modelBytes,
         config: config,
       );
@@ -1431,109 +1658,90 @@ class FaceDetector {
       return;
     }
 
-    workerReceivePort.listen((message) async {
-      if (message is! Map) return;
-
-      final int? id = message['id'] as int?;
-      final String? op = message['op'] as String?;
-
-      if (id == null || op == null) return;
-
+    Future<Object?> runSegment(
+      Future<SegmentationMask> Function() produce,
+      int outputFormatIndex,
+      double binaryThreshold, {
+      cv.Mat? mat,
+    }) async {
       try {
-        switch (op) {
-          case 'segment':
-            if (segmenter == null) {
-              mainSendPort.send({
-                'id': id,
-                'error': 'Segmentation not initialized in isolate',
-              });
-              return;
-            }
-            final Uint8List imageBytes = _extractBytes(message);
-            final int outputFormatIndex = message['outputFormat'] as int;
-            final double binaryThreshold = message['binaryThreshold'] as double;
-            try {
-              final mask = await segmenter!.callFromBytes(imageBytes);
-              final serialized = _serializeMask(
-                mask,
-                IsolateOutputFormat.values[outputFormatIndex],
-                binaryThreshold,
-              );
-              mainSendPort.send({'id': id, 'result': serialized});
-            } on SegmentationException catch (e) {
-              mainSendPort.send({
-                'id': id,
-                'error': 'SegmentationException(${e.code}): ${e.message}',
-              });
-            }
-
-          case 'segmentMat':
-            if (segmenter == null) {
-              mainSendPort.send({
-                'id': id,
-                'error': 'Segmentation not initialized in isolate',
-              });
-              return;
-            }
-            final Uint8List matBytes = _extractBytes(message);
-            final int outputFormatIndex = message['outputFormat'] as int;
-            final double binaryThreshold = message['binaryThreshold'] as double;
-            final mat = _matFromMessage(message, matBytes);
-            try {
-              final mask = await segmenter!.call(mat);
-              final serialized = _serializeMask(
-                mask,
-                IsolateOutputFormat.values[outputFormatIndex],
-                binaryThreshold,
-              );
-              mainSendPort.send({'id': id, 'result': serialized});
-            } on SegmentationException catch (e) {
-              mainSendPort.send({
-                'id': id,
-                'error': 'SegmentationException(${e.code}): ${e.message}',
-              });
-            } finally {
-              mat.dispose();
-            }
-
-          case 'segmentCameraFrame':
-            if (segmenter == null) {
-              mainSendPort.send({
-                'id': id,
-                'error': 'Segmentation not initialized in isolate',
-              });
-              return;
-            }
-            final Uint8List frameBytes = _extractBytes(message);
-            final int outputFormatIndex = message['outputFormat'] as int;
-            final double binaryThreshold = message['binaryThreshold'] as double;
-            final frameMat = _matFromCameraFrameMessage(message, frameBytes);
-            try {
-              final mask = await segmenter!.call(frameMat);
-              final serialized = _serializeMask(
-                mask,
-                IsolateOutputFormat.values[outputFormatIndex],
-                binaryThreshold,
-              );
-              mainSendPort.send({'id': id, 'result': serialized});
-            } on SegmentationException catch (e) {
-              mainSendPort.send({
-                'id': id,
-                'error': 'SegmentationException(${e.code}): ${e.message}',
-              });
-            } finally {
-              frameMat.dispose();
-            }
-
-          case 'dispose':
-            segmenter?.dispose();
-            segmenter = null;
-            workerReceivePort.close();
-        }
-      } catch (e, st) {
-        mainSendPort.send({'id': id, 'error': '$e\n$st'});
+        final mask = await produce();
+        return _serializeMask(
+          mask,
+          IsolateOutputFormat.values[outputFormatIndex],
+          binaryThreshold,
+        );
+      } on SegmentationException catch (e) {
+        // Preserve the exact wire format (no "Bad state:"/stack wrapping).
+        throw IsolateRpcExactError(
+          'SegmentationException(${e.code}): ${e.message}',
+        );
+      } finally {
+        mat?.dispose();
       }
-    });
+    }
+
+    serveIsolateRpc(
+      mainSendPort: mainSendPort,
+      receivePort: workerReceivePort,
+      handlers: {
+        'segment': (message) {
+          final s = segmenter;
+          if (s == null) {
+            throw IsolateRpcExactError(
+              'Segmentation not initialized in isolate',
+            );
+          }
+          final bytes = _extractBytes(message);
+          return runSegment(
+            () => s.callFromBytes(bytes),
+            message['outputFormat'] as int,
+            message['binaryThreshold'] as double,
+          );
+        },
+        'segmentMat': (message) {
+          final s = segmenter;
+          if (s == null) {
+            throw IsolateRpcExactError(
+              'Segmentation not initialized in isolate',
+            );
+          }
+          final outputFormat = message['outputFormat'] as int;
+          final binaryThreshold = message['binaryThreshold'] as double;
+          final mat = _matFromMessage(message, _extractBytes(message));
+          return runSegment(
+            () => s.call(mat),
+            outputFormat,
+            binaryThreshold,
+            mat: mat,
+          );
+        },
+        'segmentCameraFrame': (message) {
+          final s = segmenter;
+          if (s == null) {
+            throw IsolateRpcExactError(
+              'Segmentation not initialized in isolate',
+            );
+          }
+          final outputFormat = message['outputFormat'] as int;
+          final binaryThreshold = message['binaryThreshold'] as double;
+          final frameMat = _matFromCameraFrameMessage(
+            message,
+            _extractBytes(message),
+          );
+          return runSegment(
+            () => s.call(frameMat),
+            outputFormat,
+            binaryThreshold,
+            mat: frameMat,
+          );
+        },
+      },
+      onDispose: () async {
+        segmenter?.dispose();
+        segmenter = null;
+      },
+    );
   }
 
   /// Serializes a segmentation mask for isolate transfer.
@@ -1641,9 +1849,16 @@ class _FaceDetectorWorker extends IsolateWorkerBase {
     required Uint8List faceLandmarkBytes,
     required Uint8List irisLandmarkBytes,
     required Uint8List embeddingBytes,
+    required Uint8List faceBlendshapesBytes,
     required FaceDetectionModel model,
     required PerformanceConfig performanceConfig,
     required int meshPoolSize,
+    required bool useCompiledModel,
+    Set<Accelerator> accelerators = const {Accelerator.gpu, Accelerator.cpu},
+    Precision precision = Precision.fp32,
+    double minScore = 0.0,
+    double minFaceSize = 0.0,
+    double minFacePresenceConfidence = kDefaultMinFacePresenceConfidence,
   }) async {
     await initWorker(
       (sendPort) => Isolate.spawn(
@@ -1659,11 +1874,20 @@ class _FaceDetectorWorker extends IsolateWorkerBase {
           irisLandmarkBytes: TransferableTypedData.fromList([
             irisLandmarkBytes,
           ]),
+          faceBlendshapesBytes: TransferableTypedData.fromList([
+            faceBlendshapesBytes,
+          ]),
           embeddingBytes: TransferableTypedData.fromList([embeddingBytes]),
           modelName: model.name,
           performanceModeName: performanceConfig.mode.name,
           numThreads: performanceConfig.numThreads,
           meshPoolSize: meshPoolSize,
+          useCompiledModel: useCompiledModel,
+          acceleratorIndices: accelerators.map((a) => a.index).toList(),
+          precisionIndex: precision.index,
+          minScore: minScore,
+          minFaceSize: minFaceSize,
+          minFacePresenceConfidence: minFacePresenceConfidence,
         ),
         debugName: 'FaceDetector.detection',
       ),
@@ -1681,94 +1905,15 @@ const int _kLeftIrisEnd = 76;
 const int _kRightIrisStart = 147;
 const int _kRightIrisEnd = 152;
 
-/// A lightweight sequential lock that chains futures to prevent concurrent access
-/// to shared mutable buffers (e.g., TFLite interpreter buffers).
-class _InferenceLock {
-  Future<void> _lock = Future.value();
-
-  Future<T> run<T>(Future<T> Function() fn) async {
-    final previous = _lock;
-    final completer = Completer<void>();
-    _lock = completer.future;
-    try {
-      await previous;
-      return await fn();
-    } finally {
-      completer.complete();
-    }
-  }
-}
-
-/// Computes face alignment geometry from detection keypoints.
-({double theta, double cx, double cy, double size}) _computeFaceAlignment(
-  Detection det,
-  double imgW,
-  double imgH,
-) {
-  final lx = det.keypointsXY[FaceLandmarkType.leftEye.index * 2] * imgW;
-  final ly = det.keypointsXY[FaceLandmarkType.leftEye.index * 2 + 1] * imgH;
-  final rx = det.keypointsXY[FaceLandmarkType.rightEye.index * 2] * imgW;
-  final ry = det.keypointsXY[FaceLandmarkType.rightEye.index * 2 + 1] * imgH;
-  final mx = det.keypointsXY[FaceLandmarkType.mouth.index * 2] * imgW;
-  final my = det.keypointsXY[FaceLandmarkType.mouth.index * 2 + 1] * imgH;
-
-  final eyeCx = (lx + rx) * 0.5;
-  final eyeCy = (ly + ry) * 0.5;
-  final vEx = rx - lx;
-  final vEy = ry - ly;
-  final vMx = mx - eyeCx;
-  final vMy = my - eyeCy;
-
-  final theta = math.atan2(vEy, vEx);
-  final eyeDist = math.sqrt(vEx * vEx + vEy * vEy);
-  final mouthDist = math.sqrt(vMx * vMx + vMy * vMy);
-  final size = math.max(mouthDist * 3.6, eyeDist * 4.0);
-
-  final cx = eyeCx + vMx * 0.1;
-  final cy = eyeCy + vMy * 0.1;
-
-  return (theta: theta, cx: cx, cy: cy, size: size);
-}
-
-/// Transforms normalized mesh landmarks to absolute image coordinates
-/// using an affine transformation defined by center, size, and rotation.
-List<Point> _transformMeshToAbsolute(
-  List<List<double>> lmNorm,
-  double cx,
-  double cy,
-  double size,
-  double theta,
-) {
-  final double ct = math.cos(theta);
-  final double st = math.sin(theta);
-  final double sct = size * ct;
-  final double sst = size * st;
-  final double tx = cx - 0.5 * sct + 0.5 * sst;
-  final double ty = cy - 0.5 * sst - 0.5 * sct;
-
-  final int n = lmNorm.length;
-  final List<Point> mesh = List<Point>.filled(n, const Point(0, 0, 0));
-
-  for (int i = 0; i < n; i++) {
-    final List<double> p = lmNorm[i];
-    mesh[i] = Point(
-      tx + sct * p[0] - sst * p[1],
-      ty + sst * p[0] + sct * p[1],
-      p[2] * size,
-    );
-  }
-  return mesh;
-}
-
-/// Test-only: exposes the internal face alignment computation for unit tests.
+/// Test-only: exposes the shared face alignment computation for unit tests.
 @visibleForTesting
 ({double theta, double cx, double cy, double size}) testComputeFaceAlignment(
   Detection det,
   double imgW,
   double imgH,
-) => _computeFaceAlignment(det, imgW, imgH);
+) => geom.computeFaceAlignment(det, imgW, imgH);
 
-/// Test-only: exposes the internal mesh-to-absolute transform for unit tests.
+/// Test-only: exposes the shared mesh-to-absolute transform for unit tests.
 @visibleForTesting
 List<Point> testTransformMeshToAbsolute(
   List<List<double>> lmNorm,
@@ -1776,12 +1921,12 @@ List<Point> testTransformMeshToAbsolute(
   double cy,
   double size,
   double theta,
-) => _transformMeshToAbsolute(lmNorm, cx, cy, size, theta);
+) => geom.transformMeshToAbsolute(lmNorm, cx, cy, size, theta);
 
 /// Test-only: returns a fresh inference-lock `run` function for unit tests.
 @visibleForTesting
 Future<T> Function<T>(Future<T> Function() fn) testCreateInferenceLockRunner() {
-  final lock = _InferenceLock();
+  final lock = AsyncLock();
   return lock.run;
 }
 
