@@ -1,0 +1,378 @@
+name: mlload face alone
+
+# Throwaway: runs ONLY the new model-loading unit tests and the new
+# model_loading_integration_test.dart on every runner kind integration.yml
+# uses. RUNS is the count matrix (1 for the alone run, 1..10 for the count).
+
+on:
+  push:
+    branches: ['ci/mlload-face-alone']
+  workflow_dispatch:
+
+env:
+  MODELS_KEY: face_detection_tflite-models
+
+jobs:
+  unit:
+    name: Unit VM + Chrome (${{ matrix.run }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: New unit tests (VM)
+        run: flutter test test/model_downloader_test.dart test/model_loading/
+      - name: New unit tests (Chrome)
+        run: flutter test --platform chrome --timeout 120s test/model_downloader_test.dart test/model_loading/
+
+  web:
+    name: Web (${{ matrix.run }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter pub get
+        working-directory: example_web
+      - name: Cache example_web models
+        uses: actions/cache@v6
+        with:
+          path: example_web/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example_web-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_release.dart') }}
+      - name: Download example_web models
+        working-directory: example_web
+        shell: bash
+        run: dart run face_detection_tflite:download_models --all
+      - name: Model-loading integration test (chromedriver)
+        working-directory: example_web
+        run: |
+          "$CHROMEWEBDRIVER/chromedriver" --port=4444 &
+          sleep 2
+          flutter drive --profile \
+            --driver=test_driver/integration_test.dart \
+            --target=integration_test/model_loading_integration_test.dart \
+            -d web-server --browser-name=chrome \
+            || { cat build/integration_response_data.json || true; exit 1; }
+          cat build/integration_response_data.json || true
+
+  macos:
+    name: macOS (${{ matrix.run }})
+    runs-on: macos-15
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        run: [1]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+        working-directory: example
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_release.dart') }}
+      - name: Download example models
+        working-directory: example
+        shell: bash
+        run: dart run face_detection_tflite:download_models --all
+      - name: Model-loading integration test
+        working-directory: example
+        run: |
+          # Same harness retry as integration.yml ("Failed to foreground app").
+          for attempt in 1 2 3; do
+            pkill -9 -f "face_detection_tflite_example" 2>/dev/null || true
+            sleep 2
+            out=$(flutter test integration_test/model_loading_integration_test.dart -d macos 2>&1) && rc=0 || rc=$?
+            echo "$out"
+            if [ "$rc" -eq 0 ]; then exit 0; fi
+            if printf '%s' "$out" | grep -qE "Failed to foreground app|Error waiting for a debug connection"; then
+              echo "::warning::harness flake on attempt $attempt; retrying"
+              continue
+            fi
+            exit 1
+          done
+          exit 1
+
+  ios:
+    name: iOS (${{ matrix.run }})
+    runs-on: macos-15
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        run: [1]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Select Xcode 16.4
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          xcodebuild -version
+      - name: Disable Swift Package Manager
+        run: flutter config --no-enable-swift-package-manager
+      - run: flutter pub get
+        working-directory: example
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_release.dart') }}
+      - name: Download example models
+        working-directory: example
+        shell: bash
+        run: dart run face_detection_tflite:download_models --all
+      - name: Boot iOS simulator
+        run: |
+          UDID=$(xcrun simctl list devices available --json | python3 -c "
+          import json, sys
+          devices = json.load(sys.stdin)['devices']
+          iphones = [d for runtime in devices.values() for d in runtime if 'iPhone' in d['name']]
+          print(iphones[0]['udid'])
+          ")
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          echo "SIMULATOR_UDID=$UDID" >> "$GITHUB_ENV"
+      - name: Model-loading integration test on the simulator
+        working-directory: example
+        run: |
+          set +e
+          # Same infra-flake retry as integration.yml: a real test failure
+          # fails at once, only launch/connection problems retry.
+          for attempt in 1 2 3; do
+            log="$RUNNER_TEMP/ios-$attempt.log"
+            flutter test integration_test/model_loading_integration_test.dart \
+              -d "$SIMULATOR_UDID" --timeout 600s > "$log" 2>&1
+            rc=$?
+            cat "$log"
+            if grep -qaiE "([1-9][0-9]* tests? failed|some tests failed|passed, [1-9][0-9]* failed)" "$log"; then exit 1; fi
+            if [ "$rc" -eq 0 ] && grep -qaE "All tests passed" "$log"; then exit 0; fi
+            echo "::warning::iOS attempt $attempt flaked (rc=$rc); retrying with a fresh simulator"
+            xcrun simctl shutdown "$SIMULATOR_UDID" 2>/dev/null || true
+            xcrun simctl erase "$SIMULATOR_UDID" 2>/dev/null || true
+            xcrun simctl boot "$SIMULATOR_UDID" 2>/dev/null || true
+            xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+          done
+          exit 1
+
+  android:
+    name: Android (${{ matrix.run }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: false
+          android: false
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Cache Gradle
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('example/android/**/*.gradle*', 'android/**/*.gradle*') }}
+          restore-keys: gradle-${{ runner.os }}-
+      - run: flutter pub get
+        working-directory: example
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_release.dart') }}
+      - name: Download example models
+        working-directory: example
+        shell: bash
+        run: dart run face_detection_tflite:download_models --all
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Write Android test runner
+        run: |
+          cat > "$RUNNER_TEMP/run-android-test.sh" <<'BASH'
+          #!/usr/bin/env bash
+          set -u
+          LOG="$RUNNER_TEMP/model_loading.log"
+          flutter test integration_test/model_loading_integration_test.dart -d emulator-5554 2>&1 | tee "$LOG" || true
+          if grep -q "Some tests failed" "$LOG" || \
+             grep -qE "(passed, [1-9][0-9]* failed|[1-9][0-9]* tests? failed)" "$LOG" || \
+             ! grep -qE "(All tests passed|[1-9][0-9]* tests? passed)" "$LOG"; then
+            echo "::error::FAILED: model_loading_integration_test.dart"
+            exit 1
+          fi
+          BASH
+          chmod +x "$RUNNER_TEMP/run-android-test.sh"
+      # Same NDK purge + retry as integration.yml (corrupt NDK download).
+      - name: Model-loading integration test (attempt 1)
+        id: android1
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          working-directory: example
+          script: bash "$RUNNER_TEMP/run-android-test.sh"
+      - name: Purge Android NDK before retry
+        if: steps.android1.outcome == 'failure'
+        run: rm -rf "$ANDROID_HOME"/ndk/* "$ANDROID_HOME"/.temp
+      - name: Model-loading integration test (attempt 2)
+        if: steps.android1.outcome == 'failure'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          working-directory: example
+          script: bash "$RUNNER_TEMP/run-android-test.sh"
+
+  linux:
+    name: Linux (${{ matrix.run }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ninja-build libgtk-3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev xvfb
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+        working-directory: example
+      - name: Read the resolved dartcv4 version
+        id: dartcv4
+        shell: bash
+        run: |
+          version=$(awk '/^  dartcv4:/{f=1} f && /version:/{gsub(/"/, "", $2); print $2; exit}' example/pubspec.lock)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Cache opencv_dart native build
+        uses: actions/cache/restore@v6
+        with:
+          path: example/.dart_tool/hooks_runner/shared
+          key: opencv-native-linux-dartcv4-${{ steps.dartcv4.outputs.version }}-${{ hashFiles('example/pubspec.yaml') }}
+          restore-keys: opencv-native-linux-dartcv4-${{ steps.dartcv4.outputs.version }}-
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_release.dart') }}
+      - name: Download example models
+        working-directory: example
+        shell: bash
+        run: dart run face_detection_tflite:download_models --all
+      - name: Start Xvfb
+        run: |
+          /usr/bin/Xvfb :99 -screen 0 1280x1024x24 -ac +extension GLX +render -noreset &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          echo "LIBGL_ALWAYS_SOFTWARE=1" >> "$GITHUB_ENV"
+          echo "GDK_BACKEND=x11" >> "$GITHUB_ENV"
+      - name: Model-loading integration test
+        working-directory: example
+        run: |
+          LOG="$RUNNER_TEMP/model_loading.log"
+          flutter test integration_test/model_loading_integration_test.dart -d linux 2>&1 | tee "$LOG" || true
+          if grep -q "Some tests failed" "$LOG" || \
+             grep -qE "(passed, [1-9][0-9]* failed|[1-9][0-9]* tests? failed)" "$LOG" || \
+             ! grep -qE "(All tests passed|[1-9][0-9]* tests? passed)" "$LOG"; then
+            exit 1
+          fi
+
+  windows:
+    name: Windows (${{ matrix.run }})
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+        working-directory: example
+      - name: Read the resolved dartcv4 version
+        id: dartcv4
+        shell: bash
+        run: |
+          version=$(awk '/^  dartcv4:/{f=1} f && /version:/{gsub(/"/, "", $2); print $2; exit}' example/pubspec.lock)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Cache opencv_dart native build
+        uses: actions/cache/restore@v6
+        with:
+          path: example/.dart_tool/hooks_runner/shared
+          key: opencv-native-windows-dartcv4-${{ steps.dartcv4.outputs.version }}-${{ hashFiles('example/pubspec.yaml') }}
+          restore-keys: opencv-native-windows-dartcv4-${{ steps.dartcv4.outputs.version }}-
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_release.dart') }}
+      - name: Download example models
+        working-directory: example
+        shell: bash
+        run: dart run face_detection_tflite:download_models --all
+      - name: Model-loading integration test
+        working-directory: example
+        shell: bash
+        run: flutter test integration_test/model_loading_integration_test.dart -d windows --timeout 600s
