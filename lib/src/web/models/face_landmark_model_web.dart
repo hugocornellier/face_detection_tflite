@@ -4,10 +4,11 @@ import 'dart:js_interop';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter/services.dart';
 import 'package:web/web.dart' as web;
 
 import 'package:flutter_litert/flutter_litert.dart' show rgbaToSignedRgbFloat32;
+import '../../shared/model_bytes_loader.dart';
+import '../../shared/model_bytes_source.dart';
 import 'web_model_runner.dart';
 
 /// 468-point face mesh runner for web. Runs on the LiteRT.js interpreter or a
@@ -43,12 +44,13 @@ class FaceLandmarkModelWeb {
 
   Future<void> initialize({
     WebRunnerConfig config = const WebRunnerConfig(),
+    ModelBytesLoader? loadModelBytes,
   }) async {
     if (_initialized) await dispose();
-    const String assetPath =
-        'packages/face_detection_tflite/assets/models/face_landmark.tflite';
-    final ByteData raw = await rootBundle.load(assetPath);
-    final bytes = raw.buffer.asUint8List();
+    final Uint8List bytes = await loadModelBytesOrAsset(
+      'face_landmark.tflite',
+      loadModelBytes,
+    );
 
     final runner = await WebModelRunner.create(
       bytes,

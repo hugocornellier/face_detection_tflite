@@ -97,6 +97,47 @@ All TFLite models are sourced from Google's [MediaPipe](https://mediapipe.dev/) 
 
 `face_blendshapes.tflite` (955,312 bytes, SHA-256 `4f36dded049db18d76048567439b2a7f58f1daabc00d78bfe8f3ad396a2d2082`) is extracted from Google's official `face_landmarker.task` float16 v1 bundle. All models are Apache 2.0 licensed.
 
+### Loading models at runtime (smaller app binary)
+
+The models add ~28 MB to your app. They ship bundled as package assets and load
+automatically, so by default you don't have to do anything. If you'd rather keep
+them out of your binary and fetch them on demand, exclude the package's
+`assets/models/**` from your build and pass a `loadModelBytes` callback so the
+detector sources bytes from elsewhere:
+
+```dart
+await detector.initialize(
+  model: FaceDetectionModel.shortRange,
+  loadModelBytes: (fileName) async {
+    // Return the raw bytes for `fileName`, e.g. from your own cache.
+    return myCache.read(fileName);
+  },
+);
+```
+
+For the common case, the package ships a ready-made loader, `ReleaseModelLoader`,
+that downloads the models from this package's GitHub Release on first use, caches
+them (on disk on native platforms, in memory on web), and verifies every download
+against a built-in SHA-256 checksum table. It is callable, so pass an instance
+directly:
+
+```dart
+final modelLoader = ReleaseModelLoader(
+  // optional: report download progress to your UI
+  onProgress: (file, received, total) => debugPrint('$file $received/$total'),
+);
+
+await detector.initialize(
+  model: FaceDetectionModel.shortRange,
+  loadModelBytes: modelLoader,
+);
+await detector.initializeSegmentation(loadModelBytes: modelLoader);
+```
+
+Reuse one `ReleaseModelLoader` across detectors so concurrent and repeat requests
+for the same file share a single download. `loadModelBytes` remains the escape
+hatch for any custom source (a different host, app documents, a picked file…).
+
 ## Bounding Boxes
 
 <img src="assets/screenshots/group-shot-bounding-box-ex1.png" width="600" alt="Bounding Boxes">

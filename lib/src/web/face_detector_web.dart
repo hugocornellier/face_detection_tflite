@@ -20,6 +20,7 @@ import '../shared/face_gates.dart'
     show applyDetectionGates, applyFaceGates, validateFaceGates;
 import '../shared/face_geometry.dart' show transformMeshFlatToAbsolute;
 import '../shared/face_tracker.dart';
+import '../shared/model_bytes_loader.dart';
 import 'models/face_blendshapes_model_web.dart';
 import 'models/face_detection_model_web.dart';
 import 'models/face_landmark_model_web.dart';
@@ -101,6 +102,7 @@ class FaceDetector with WebGpuFallback {
     double minFacePresenceConfidence = kDefaultMinFacePresenceConfidence,
     bool enableTracking = false,
     int maxMissedFrames = kDefaultMaxMissedFrames,
+    ModelBytesLoader? loadModelBytes,
   }) async {
     final detector = FaceDetector();
     await detector.initialize(
@@ -119,6 +121,7 @@ class FaceDetector with WebGpuFallback {
       minFacePresenceConfidence: minFacePresenceConfidence,
       enableTracking: enableTracking,
       maxMissedFrames: maxMissedFrames,
+      loadModelBytes: loadModelBytes,
     );
     return detector;
   }
@@ -258,6 +261,7 @@ class FaceDetector with WebGpuFallback {
   FaceDetectionModel _model = FaceDetectionModel.backCamera;
   bool _withSegmentation = false;
   SegmentationConfig? _segmentationConfig;
+  ModelBytesLoader? _loadModelBytes;
 
   @override
   Future<void> swapToWasm() async {
@@ -273,15 +277,23 @@ class FaceDetector with WebGpuFallback {
       // cleanly. Continue to re-init regardless.
     }
     final WebRunnerConfig config = _runnerConfig('wasm');
-    await _detector.initialize(_model, config: config);
-    await _mesh.initialize(config: config);
-    await _iris.initialize(config: config);
-    await _blendshapes.initialize(config: config);
+    await _detector.initialize(
+      _model,
+      config: config,
+      loadModelBytes: _loadModelBytes,
+    );
+    await _mesh.initialize(config: config, loadModelBytes: _loadModelBytes);
+    await _iris.initialize(config: config, loadModelBytes: _loadModelBytes);
+    await _blendshapes.initialize(
+      config: config,
+      loadModelBytes: _loadModelBytes,
+    );
     if (_withSegmentation) {
       _segmenter = SelfieSegmentationWeb();
       await _segmenter!.initialize(
         model: (_segmentationConfig ?? SegmentationConfig.safe).model,
         config: config,
+        loadModelBytes: _loadModelBytes,
       );
     }
   }
@@ -362,6 +374,7 @@ class FaceDetector with WebGpuFallback {
     double minFacePresenceConfidence = kDefaultMinFacePresenceConfidence,
     bool enableTracking = false,
     int maxMissedFrames = kDefaultMaxMissedFrames,
+    ModelBytesLoader? loadModelBytes,
   }) async {
     if (isReady) {
       throw StateError('FaceDetector already initialized');
@@ -386,20 +399,32 @@ class FaceDetector with WebGpuFallback {
     _model = model;
     _withSegmentation = withSegmentation;
     _segmentationConfig = segmentationConfig;
+    _loadModelBytes = loadModelBytes;
     final WebRunnerConfig config = _runnerConfig(liteRtAccelerator);
-    await _detector.initialize(model, config: config);
+    await _detector.initialize(
+      model,
+      config: config,
+      loadModelBytes: loadModelBytes,
+    );
     _detectorReady = true;
-    await _mesh.initialize(config: config);
+    await _mesh.initialize(config: config, loadModelBytes: loadModelBytes);
     _meshReady = true;
-    await _iris.initialize(config: config);
+    await _iris.initialize(config: config, loadModelBytes: loadModelBytes);
     _irisReady = true;
-    await _blendshapes.initialize(config: config);
+    await _blendshapes.initialize(
+      config: config,
+      loadModelBytes: loadModelBytes,
+    );
     _blendshapesReady = true;
 
     if (withSegmentation) {
       final cfg = segmentationConfig ?? SegmentationConfig.safe;
       _segmenter = SelfieSegmentationWeb();
-      await _segmenter!.initialize(model: cfg.model, config: config);
+      await _segmenter!.initialize(
+        model: cfg.model,
+        config: config,
+        loadModelBytes: loadModelBytes,
+      );
       _segmentationReady = true;
     }
 
@@ -408,7 +433,10 @@ class FaceDetector with WebGpuFallback {
     }
   }
 
-  Future<void> initializeSegmentation({SegmentationConfig? config}) async {
+  Future<void> initializeSegmentation({
+    SegmentationConfig? config,
+    ModelBytesLoader? loadModelBytes,
+  }) async {
     if (!isReady) {
       throw StateError('FaceDetector must be initialized first.');
     }
@@ -418,6 +446,7 @@ class FaceDetector with WebGpuFallback {
     await _segmenter!.initialize(
       model: cfg.model,
       config: _runnerConfig(_liteRtAccelerator),
+      loadModelBytes: loadModelBytes ?? _loadModelBytes,
     );
     _segmentationReady = true;
   }
