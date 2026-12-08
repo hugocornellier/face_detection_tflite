@@ -13,6 +13,8 @@ import 'package:flutter_litert/src/web/web_detector_utils.dart'
     show decodeBitmap, WebGpuFallback;
 import 'package:web/web.dart' as web;
 
+import '../model_loading/face_detection_tflite_model_downloader.dart'
+    show FaceModelDownloader;
 import '../shared/blendshape_input.dart' show packBlendshapeInput;
 import '../shared/face_model_config.dart'
     show kDefaultMinFacePresenceConfidence, kDefaultMaxMissedFrames;
@@ -20,7 +22,6 @@ import '../shared/face_gates.dart'
     show applyDetectionGates, applyFaceGates, validateFaceGates;
 import '../shared/face_geometry.dart' show transformMeshFlatToAbsolute;
 import '../shared/face_tracker.dart';
-import '../shared/model_bytes_loader.dart';
 import 'models/face_blendshapes_model_web.dart';
 import 'models/face_detection_model_web.dart';
 import 'models/face_landmark_model_web.dart';
@@ -86,6 +87,14 @@ class FaceDetector with WebGpuFallback {
   /// when frames are processed far apart. Because a web frame typically costs
   /// several times a native one, the default retires an ID after less
   /// wall-clock time here. Negative values throw [ArgumentError].
+  ///
+  /// [loadModelBytes] loads a model file by its bare name, such as
+  /// `face_landmark.tflite`. Null uses a shared [FaceModelDownloader] that
+  /// downloads from raw.githubusercontent.com (the models-v1 tag) on first
+  /// use and caches the files in Cache Storage; pass
+  /// `FaceModelAssetLoader().call` to load models the app bundled with
+  /// `dart run face_detection_tflite:download_models`. The same function is
+  /// reused by [initializeSegmentation] when that call does not pass its own.
   static Future<FaceDetector> create({
     FaceDetectionModel model = FaceDetectionModel.backCamera,
     PerformanceConfig performanceConfig = const PerformanceConfig(),
@@ -102,7 +111,7 @@ class FaceDetector with WebGpuFallback {
     double minFacePresenceConfidence = kDefaultMinFacePresenceConfidence,
     bool enableTracking = false,
     int maxMissedFrames = kDefaultMaxMissedFrames,
-    ModelBytesLoader? loadModelBytes,
+    Future<Uint8List> Function(String modelFileName)? loadModelBytes,
   }) async {
     final detector = FaceDetector();
     await detector.initialize(
@@ -261,7 +270,7 @@ class FaceDetector with WebGpuFallback {
   FaceDetectionModel _model = FaceDetectionModel.backCamera;
   bool _withSegmentation = false;
   SegmentationConfig? _segmentationConfig;
-  ModelBytesLoader? _loadModelBytes;
+  Future<Uint8List> Function(String modelFileName)? _loadModelBytes;
 
   @override
   Future<void> swapToWasm() async {
@@ -374,7 +383,7 @@ class FaceDetector with WebGpuFallback {
     double minFacePresenceConfidence = kDefaultMinFacePresenceConfidence,
     bool enableTracking = false,
     int maxMissedFrames = kDefaultMaxMissedFrames,
-    ModelBytesLoader? loadModelBytes,
+    Future<Uint8List> Function(String modelFileName)? loadModelBytes,
   }) async {
     if (isReady) {
       throw StateError('FaceDetector already initialized');
@@ -433,9 +442,14 @@ class FaceDetector with WebGpuFallback {
     }
   }
 
+  /// Loads the segmentation model after [initialize].
+  ///
+  /// [loadModelBytes] loads `selfie_segmenter.tflite` (or the variant [config]
+  /// selects); null reuses the function passed to [initialize], and when that
+  /// was null too, the shared [FaceModelDownloader]. See [create].
   Future<void> initializeSegmentation({
     SegmentationConfig? config,
-    ModelBytesLoader? loadModelBytes,
+    Future<Uint8List> Function(String modelFileName)? loadModelBytes,
   }) async {
     if (!isReady) {
       throw StateError('FaceDetector must be initialized first.');

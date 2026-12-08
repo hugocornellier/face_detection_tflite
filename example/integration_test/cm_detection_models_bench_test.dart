@@ -58,7 +58,7 @@ void main() {
         }
 
         final modelBytes = (await rootBundle.load(
-          'packages/face_detection_tflite/assets/models/${testNameFor(model)}',
+          'assets/face_detection_tflite/models/${testNameFor(model)}',
         )).buffer.asUint8List();
 
         final interpreter = await FaceDetection.createFromBuffer(

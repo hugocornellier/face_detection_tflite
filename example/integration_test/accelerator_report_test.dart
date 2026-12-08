@@ -44,6 +44,7 @@ void main() {
           model: FaceDetectionModel.backCamera,
           useLiteRt: true,
           liteRtAccelerator: requested,
+          loadModelBytes: FaceModelAssetLoader().call,
         );
 
         // Public type does not surface these members; reach them dynamically,

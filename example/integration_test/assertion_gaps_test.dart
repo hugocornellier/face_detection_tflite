@@ -30,7 +30,7 @@ void main() {
   Future<bool> checkModels() async {
     try {
       await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/selfie_segmenter.tflite',
+        'assets/face_detection_tflite/models/selfie_segmenter.tflite',
       );
       return true;
     } catch (_) {
@@ -71,7 +71,7 @@ void main() {
       () async {
         print('\n--- Testing embedding dimension ---');
         final detector = FaceDetector();
-        await detector.initialize();
+        await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
         final faces = await detector.detectFacesFromBytes(landmarkBytes);
         expect(faces, isNotEmpty);
@@ -92,7 +92,7 @@ void main() {
     test('FaceDetector embedding has exactly 192 elements', () async {
       print('\n--- Testing embedding dimension ---');
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final faces = await detector.detectFacesFromBytes(landmarkBytes);
       expect(faces, isNotEmpty);
@@ -229,7 +229,10 @@ void main() {
 
       print('\n--- Testing mixed concurrent operations ---');
       final detector = FaceDetector();
-      await detector.initialize(withSegmentation: true);
+      await detector.initialize(
+        withSegmentation: true,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final futures = <Future>[];
       for (int i = 0; i < 5; i++) {
@@ -275,7 +278,9 @@ void main() {
       }
 
       print('\n--- Testing segmentation error recovery ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       // Trigger SegmentationException with corrupted bytes
       try {
@@ -314,6 +319,7 @@ void main() {
       print('\n--- Testing landscape model + call ---');
       final segmenter = await SelfieSegmentation.create(
         config: SegmentationConfig(model: SegmentationModel.landscape),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       expect(segmenter.inputWidth, 256);

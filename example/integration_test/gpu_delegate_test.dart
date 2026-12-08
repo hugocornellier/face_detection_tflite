@@ -42,7 +42,10 @@ void main() {
 
         try {
           final initSw = Stopwatch()..start();
-          await detector.initialize(performanceConfig: config);
+          await detector.initialize(
+            performanceConfig: config,
+            loadModelBytes: FaceModelAssetLoader().call,
+          );
           initSw.stop();
 
           print('  Init time: ${initSw.elapsedMilliseconds}ms');
@@ -206,6 +209,7 @@ void main() {
       final cpuDetector = FaceDetector();
       await cpuDetector.initialize(
         performanceConfig: PerformanceConfig.disabled,
+        loadModelBytes: FaceModelAssetLoader().call,
       );
       final cpuFaces = await cpuDetector.detectFacesFromBytes(
         bytes,
@@ -218,6 +222,7 @@ void main() {
       final autoDetector = FaceDetector();
       await autoDetector.initialize(
         performanceConfig: PerformanceConfig.auto(),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
       final autoFaces = await autoDetector.detectFacesFromBytes(
         bytes,

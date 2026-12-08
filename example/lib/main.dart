@@ -131,6 +131,13 @@ DropdownMenuItem<T> _whiteItem<T>(T value, String label) => DropdownMenuItem<T>(
   child: Text(label, style: const TextStyle(color: Colors.white)),
 );
 
+/// Loads the face models from this app's own assets, which
+/// `dart run face_detection_tflite:download_models --all` fills (see the
+/// README, "Getting the models"), and downloads any file that is not bundled.
+/// Pass `FaceModelAssetLoader().call` instead to stay fully offline.
+final Future<Uint8List> Function(String modelFileName) loadFaceModel =
+    FaceModelAssetLoader(fallback: FaceModelDownloader().call).call;
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(
@@ -407,6 +414,7 @@ class _ExampleState extends State<Example> {
         // Gate off in the detector so the "Detection gates" sliders can filter
         // the full 0..1 range client-side (see _gatedFaces / _minFace*).
         minFacePresenceConfidence: 0.0,
+        loadModelBytes: loadFaceModel,
       );
     } catch (_) {}
     setState(() {});
@@ -1319,6 +1327,7 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
         // Gate off in the detector so the "Detection gates" sliders filter the
         // full 0..1 range client-side (see _gatedFaces / _minFace*).
         minFacePresenceConfidence: 0.0,
+        loadModelBytes: loadFaceModel,
       );
     } catch (e) {
       if (!_useCompiledModel) rethrow;
@@ -1337,6 +1346,7 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
         performanceConfig: _perfConfig,
         useCompiledModel: false,
         minFacePresenceConfidence: 0.0,
+        loadModelBytes: loadFaceModel,
       );
     }
     await _faceDetector!.initializeSegmentation(
@@ -1818,6 +1828,7 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
           performanceConfig: _perfConfig,
           useCompiledModel: false,
           minFacePresenceConfidence: 0.0,
+          loadModelBytes: loadFaceModel,
         );
       }
 
@@ -2191,6 +2202,7 @@ class _SegmentationDemoScreenState extends State<SegmentationDemoScreen> {
       await _segmenter?.disposeAsync();
       _segmenter = await SelfieSegmentation.create(
         config: SegmentationConfig(model: _selectedModel),
+        loadModelBytes: loadFaceModel,
       );
     } catch (e, st) {
       _error = 'Failed to initialize: $e';
@@ -2875,6 +2887,7 @@ class _VideoFileScreenState extends State<VideoFileScreen> {
         // Gate off in the detector so the "Detection gates" sliders filter the
         // full 0..1 range client-side (see _gatedFaces / _minFace*).
         minFacePresenceConfidence: 0.0,
+        loadModelBytes: loadFaceModel,
       );
     }
     await _detector!.initializeSegmentation(
@@ -2901,6 +2914,7 @@ class _VideoFileScreenState extends State<VideoFileScreen> {
         // Gate off in the detector so the "Detection gates" sliders filter the
         // full 0..1 range client-side (see _gatedFaces / _minFace*).
         minFacePresenceConfidence: 0.0,
+        loadModelBytes: loadFaceModel,
       );
       if (!mounted) {
         await detector.dispose();
@@ -4418,6 +4432,7 @@ class _EmbeddingsScreenState extends State<EmbeddingsScreen> {
       await _detector!.initialize(
         model: FaceDetectionModel.backCamera,
         useCompiledModel: true,
+        loadModelBytes: loadFaceModel,
       );
     } catch (_) {}
     if (mounted) setState(() => _initializing = false);

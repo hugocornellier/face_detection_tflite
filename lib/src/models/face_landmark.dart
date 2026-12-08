@@ -65,13 +65,20 @@ class FaceLandmark with _TfliteModelDisposable {
   /// );
   /// ```
   ///
+  /// [loadModelBytes] loads a model file by its bare name, such as
+  /// `face_landmark.tflite`. Null uses a shared [FaceModelDownloader]
+  /// that downloads from the models-v1 release on first use and caches
+  /// the files; pass `FaceModelAssetLoader().call` to load models the app
+  /// bundled with `dart run face_detection_tflite:download_models`.
+  ///
   /// Throws [StateError] if the model cannot be loaded or initialized.
   static Future<FaceLandmark> create({
     InterpreterOptions? options,
     PerformanceConfig? performanceConfig,
+    Future<Uint8List> Function(String modelFileName)? loadModelBytes,
   }) => _createWithLoader(
-    load: (opts) => Interpreter.fromAsset(
-      'packages/face_detection_tflite/assets/models/$kFaceLandmarkModel',
+    load: (opts) async => Interpreter.fromBuffer(
+      await resolveModelBytesLoader(loadModelBytes)(kFaceLandmarkModel),
       options: opts,
     ),
     options: options,

@@ -46,3 +46,7 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Models written by `dart run face_detection_tflite:download_models`.
+assets/face_detection_tflite/models/*
+!assets/face_detection_tflite/models/.gitkeep

@@ -42,6 +42,10 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
+# Model files: apps download them (dart run face_detection_tflite:download_models
+# or FaceModelDownloader at runtime) from the models-v1 tag, which keeps them in git.
+assets/models/*.tflite
+
 # Exclude from pub.dev archive (referenced via GitHub URLs)
 assets/screenshots/
 assets/demos/

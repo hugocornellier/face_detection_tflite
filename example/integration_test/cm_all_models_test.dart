@@ -25,7 +25,11 @@ void main() {
         final detector = FaceDetector();
         Object? error;
         try {
-          await detector.initialize(model: model, useCompiledModel: true);
+          await detector.initialize(
+            model: model,
+            useCompiledModel: true,
+            loadModelBytes: FaceModelAssetLoader().call,
+          );
         } catch (e) {
           error = e;
         } finally {
@@ -41,7 +45,11 @@ void main() {
       }
 
       final detector = FaceDetector();
-      await detector.initialize(model: model, useCompiledModel: true);
+      await detector.initialize(
+        model: model,
+        useCompiledModel: true,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       try {
         final faces = await detector.detectFacesFromBytes(
           bytes,

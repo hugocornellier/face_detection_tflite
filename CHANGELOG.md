@@ -1,7 +1,100 @@
-## Unreleased
+## 7.0.0
 
-* Add optional `loadModelBytes` callback (`ModelBytesLoader`) to `FaceDetector.initialize`, `FaceDetector.create`, `FaceDetector.initializeSegmentation` and `SelfieSegmentation.create` (native + web). When provided, model bytes are sourced from the callback (e.g. a download cache) instead of the bundled package assets, allowing apps to ship without the ~28MB of models in the binary.
-* Add `ReleaseModelLoader`, a built-in opt-in `ModelBytesLoader` that downloads the models from the package's GitHub Release on first use, caches them (on disk natively, in memory on web), and verifies each download against a known SHA-256 checksum (`kModelSha256Sums`). Pass an instance as `loadModelBytes:` to download instead of bundling, without writing your own downloader; the `loadModelBytes` callback remains the escape hatch for custom sources. Adds `http`, `crypto` and `path_provider` dependencies.
+You now choose how the models are obtained: bundled at build time, downloaded
+at runtime, or from your own source. The package no longer ships its
+`.tflite` files, so an app carries only the models it uses (a default
+`FaceDetector` needs 11.5 MB of the 31 MB). See "Getting the models" in the
+README.
+
+The runtime-loading groundwork is from [ismaeltoe](https://github.com/ismaeltoe) in
+[PR #12](https://github.com/hugocornellier/face_detection_tflite/pull/12):
+thank you, ismaeltoe. It added the `loadModelBytes` parameter, threaded it
+through every native and web entry point (including the isolate workers and
+the web model runners) and added the first release-based downloader. 7.0.0
+keeps that threading and replaces the downloader with the shared
+model-loading layer below.
+
+### Breaking
+
+* The `.tflite` files are no longer bundled with the package (the
+  `flutter: assets:` entries are gone and pub.dev archives exclude them).
+  With no `loadModelBytes`, models are now downloaded from this repository's
+  `models-v1` release on first use, checked against their SHA-256 and cached
+  on the device. Apps that must work offline from the first run bundle them
+  with `dart run face_detection_tflite:download_models` (see the migration
+  guide).
+* Removed `ReleaseModelLoader` and the `ModelBytesLoader` typedef from PR #12
+  (never released). Use `FaceModelDownloader` (the same download, checksum
+  and cache, plus `prefetch`, `isCached`, `remove`, `clearCache`,
+  `allowedModels` and Cache Storage on the web) and the plain function type
+  `Future<Uint8List> Function(String modelFileName)`.
+* Release builds that download models need network access: Android apps
+  need the `INTERNET` permission and sandboxed macOS apps the
+  `com.apple.security.network.client` entitlement (debug and release).
+
+### Added
+
+* `loadModelBytes` on `FaceDetector.create`, `FaceDetector.initialize`,
+  `FaceDetector.initializeSegmentation`, `SelfieSegmentation.create` and the
+  single-model `create` methods, native and web (from PR #12).
+  `initializeSegmentation` reuses the loader given to `initialize` unless it
+  gets its own.
+* `FaceModelDownloader`: downloads models from the `models-v1` release (on the
+  web from `raw.githubusercontent.com`), verifies their SHA-256, caches them
+  on disk (Cache Storage on the web), shares concurrent requests and retries
+  failed downloads. Options: `onProgress`, `allowedModels`, `baseUrl`,
+  `cacheDirectory`, `httpClient`, `maxAttempts`, `timeout`,
+  `verifyChecksum`.
+* `FaceModelAssetLoader`: loads models the app bundled, with an optional
+  `fallback` (for example a `FaceModelDownloader`) for files it did not
+  bundle.
+* `FaceModelDownloadException`: every failure says what to do (the exact
+  `download_models` command and pubspec line, the missing permission, the
+  excluded model).
+* `dart run face_detection_tflite:download_models` (`--all`,
+  `--models a.tflite,b.tflite`, `--out`, `--force`, `--list`) downloads and
+  verifies models into `assets/face_detection_tflite/models/` and prints the
+  pubspec line to add.
+
+### Migration guide
+
+Choose one of these (the README has the details):
+
+```dart
+// A: everything bundled (fully offline). In your app's root folder run
+//   dart run face_detection_tflite:download_models --all
+// and add `- assets/face_detection_tflite/models/` under `flutter: assets:`.
+final detector = await FaceDetector.create(
+  loadModelBytes: FaceModelAssetLoader().call,
+);
+
+// B: only the models you use bundled. Same as A with
+//   dart run face_detection_tflite:download_models --models face_detection_back.tflite,face_landmark.tflite,iris_landmark.tflite,mobilefacenet.tflite,face_blendshapes.tflite
+
+// C: downloaded at runtime (the default). Nothing to pass; or control it:
+final downloader = FaceModelDownloader(onProgress: (file, got, total) {});
+await downloader.prefetch(['face_landmark.tflite']); // optional
+final detector = await FaceDetector.create(loadModelBytes: downloader.call);
+
+// D: some bundled, some downloaded, the rest excluded.
+final detector = await FaceDetector.create(
+  loadModelBytes: FaceModelAssetLoader(
+    fallback: FaceModelDownloader(
+      allowedModels: {'selfie_segmenter.tflite'},
+    ).call,
+  ).call,
+);
+```
+
+* If you used `ReleaseModelLoader()` from the unreleased PR #12 code, pass
+  `FaceModelDownloader().call` instead (or pass nothing: it is the default).
+* If you loaded the package's own assets yourself
+  (`packages/face_detection_tflite/assets/models/...`), bundle the files with
+  `download_models` and load them with `FaceModelAssetLoader`.
+* For runtime downloads in release builds, add the Android `INTERNET`
+  permission and, for sandboxed macOS apps, the
+  `com.apple.security.network.client` entitlement.
+* Adds the `http`, `crypto` and `path_provider` dependencies.
 
 ## 6.10.2
 

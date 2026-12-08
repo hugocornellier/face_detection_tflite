@@ -184,6 +184,7 @@ void main() {
           model: FaceDetectionModel.backCamera,
           useLiteRt: useLiteRt,
           liteRtAccelerator: liteRtAccel,
+          loadModelBytes: FaceModelAssetLoader().call,
         );
         try {
           (detector as dynamic).debugTimings = true;

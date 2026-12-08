@@ -20,6 +20,7 @@ Future<bool> hasWebGpu() {
       final FaceDetector probe = await FaceDetector.create(
         liteRtAccelerator: 'webgpu',
         strictWebGpu: true,
+        loadModelBytes: FaceModelAssetLoader().call,
       );
       await probe.dispose();
       debugPrint('webgpu probe: available');

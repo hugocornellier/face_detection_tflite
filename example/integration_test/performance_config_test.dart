@@ -34,7 +34,10 @@ void main() {
   group('PerformanceConfig.disabled', () {
     test('should work on all platforms', () async {
       final detector = FaceDetector();
-      await detector.initialize(performanceConfig: PerformanceConfig.disabled);
+      await detector.initialize(
+        performanceConfig: PerformanceConfig.disabled,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       expect(detector.isReady, true);
 
@@ -52,7 +55,10 @@ void main() {
 
     test('should provide baseline performance', () async {
       final detector = FaceDetector();
-      await detector.initialize(performanceConfig: PerformanceConfig.disabled);
+      await detector.initialize(
+        performanceConfig: PerformanceConfig.disabled,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       await detector.detectFacesFromBytes(
         testImageBytes,
@@ -82,7 +88,10 @@ void main() {
   group('PerformanceConfig.auto', () {
     test('should automatically select best config for platform', () async {
       final detector = FaceDetector();
-      await detector.initialize(performanceConfig: PerformanceConfig.auto());
+      await detector.initialize(
+        performanceConfig: PerformanceConfig.auto(),
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       expect(detector.isReady, true);
 
@@ -104,6 +113,7 @@ void main() {
       final detector = FaceDetector();
       await detector.initialize(
         performanceConfig: PerformanceConfig.auto(numThreads: 2),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       expect(detector.isReady, true);
@@ -122,7 +132,10 @@ void main() {
   group('PerformanceConfig.xnnpack', () {
     test('should work on supported platforms (macOS/Linux/Windows)', () async {
       final detector = FaceDetector();
-      await detector.initialize(performanceConfig: PerformanceConfig.xnnpack());
+      await detector.initialize(
+        performanceConfig: PerformanceConfig.xnnpack(),
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       expect(detector.isReady, true);
 
@@ -147,6 +160,7 @@ void main() {
         final detector = FaceDetector();
         await detector.initialize(
           performanceConfig: PerformanceConfig.xnnpack(numThreads: threads),
+          loadModelBytes: FaceModelAssetLoader().call,
         );
 
         final faces = await detector.detectFacesFromBytes(
@@ -173,6 +187,7 @@ void main() {
       final cpuDetector = FaceDetector();
       await cpuDetector.initialize(
         performanceConfig: PerformanceConfig.disabled,
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       await cpuDetector.detectFacesFromBytes(
@@ -195,6 +210,7 @@ void main() {
       final xnnDetector = FaceDetector();
       await xnnDetector.initialize(
         performanceConfig: PerformanceConfig.xnnpack(numThreads: 4),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       await xnnDetector.detectFacesFromBytes(
@@ -235,7 +251,10 @@ void main() {
       final detector = FaceDetector();
 
       try {
-        await detector.initialize(performanceConfig: PerformanceConfig.gpu());
+        await detector.initialize(
+          performanceConfig: PerformanceConfig.gpu(),
+          loadModelBytes: FaceModelAssetLoader().call,
+        );
 
         if (detector.isReady) {
           final faces = await detector.detectFacesFromBytes(
@@ -258,7 +277,10 @@ void main() {
     test('should fall back gracefully on unsupported platforms', () async {
       if (Platform.isMacOS || Platform.isLinux || Platform.isWindows) {
         final detector = FaceDetector();
-        await detector.initialize(performanceConfig: PerformanceConfig.gpu());
+        await detector.initialize(
+          performanceConfig: PerformanceConfig.gpu(),
+          loadModelBytes: FaceModelAssetLoader().call,
+        );
 
         expect(detector.isReady, true);
 
@@ -287,7 +309,10 @@ void main() {
 
       for (final (name, config) in threadConfigs) {
         final detector = FaceDetector();
-        await detector.initialize(performanceConfig: config);
+        await detector.initialize(
+          performanceConfig: config,
+          loadModelBytes: FaceModelAssetLoader().call,
+        );
 
         await detector.detectFacesFromBytes(
           testImageBytes,
@@ -321,6 +346,7 @@ void main() {
       final detector = FaceDetector();
       await detector.initialize(
         performanceConfig: const PerformanceConfig(numThreads: 0),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       expect(detector.isReady, true);
@@ -339,7 +365,10 @@ void main() {
   group('PerformanceConfig with FaceDetector', () {
     test('should work with auto config', () async {
       final detector = FaceDetector();
-      await detector.initialize(performanceConfig: PerformanceConfig.auto());
+      await detector.initialize(
+        performanceConfig: PerformanceConfig.auto(),
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final faces = await detector.detectFacesFromBytes(
         testImageBytes,
@@ -356,6 +385,7 @@ void main() {
       final detector = FaceDetector();
       await detector.initialize(
         performanceConfig: PerformanceConfig.xnnpack(numThreads: 2),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       final faces = await detector.detectFacesFromBytes(
@@ -370,7 +400,10 @@ void main() {
 
     test('should work with disabled config', () async {
       final detector = FaceDetector();
-      await detector.initialize(performanceConfig: PerformanceConfig.disabled);
+      await detector.initialize(
+        performanceConfig: PerformanceConfig.disabled,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final faces = await detector.detectFacesFromBytes(
         testImageBytes,
@@ -396,7 +429,10 @@ void main() {
 
       for (final entry in configs.entries) {
         final detector = FaceDetector();
-        await detector.initialize(performanceConfig: entry.value);
+        await detector.initialize(
+          performanceConfig: entry.value,
+          loadModelBytes: FaceModelAssetLoader().call,
+        );
 
         final faces = await detector.detectFacesFromBytes(
           testImageBytes,
@@ -446,7 +482,10 @@ void main() {
 
       for (final poolSize in poolSizes) {
         final detector = FaceDetector();
-        await detector.initialize(meshPoolSize: poolSize);
+        await detector.initialize(
+          meshPoolSize: poolSize,
+          loadModelBytes: FaceModelAssetLoader().call,
+        );
 
         final ByteData data = await rootBundle.load(
           'assets/samples/group-shot-bounding-box-ex1.jpeg',
@@ -476,7 +515,10 @@ void main() {
 
     test('mesh pool should handle more faces than pool size', () async {
       final detector = FaceDetector();
-      await detector.initialize(meshPoolSize: 1);
+      await detector.initialize(
+        meshPoolSize: 1,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final ByteData data = await rootBundle.load(
         'assets/samples/group-shot-bounding-box-ex1.jpeg',

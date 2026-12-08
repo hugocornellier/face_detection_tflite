@@ -160,7 +160,9 @@ void main() {
     // Probe: ungated detection on the group shot to derive the S1 gate
     // threshold (midpoint between the two largest width fractions, so the
     // gate keeps exactly the largest face).
-    final probe = await FaceDetector.create();
+    final probe = await FaceDetector.create(
+      loadModelBytes: FaceModelAssetLoader().call,
+    );
     final probeFaces = await probe.detectFacesFromBytes(
       groupBytes,
       mode: FaceDetectionMode.fast,
@@ -208,7 +210,10 @@ void main() {
     await probe.dispose();
 
     // Parity: gated detector on the group shot, all modes.
-    final gatedParity = await FaceDetector.create(minFaceSize: gateThreshold);
+    final gatedParity = await FaceDetector.create(
+      minFaceSize: gateThreshold,
+      loadModelBytes: FaceModelAssetLoader().call,
+    );
     for (final mode in FaceDetectionMode.values) {
       final faces = await gatedParity.detectFacesFromBytes(
         groupBytes,
@@ -228,7 +233,10 @@ void main() {
     // ---------- S1: gated group shot, full mode ----------
     final bench = <String, dynamic>{};
     {
-      final det = await FaceDetector.create(minFaceSize: gateThreshold);
+      final det = await FaceDetector.create(
+        minFaceSize: gateThreshold,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       bench['s1_gated_group_full'] = _stats(
         await _timeLoop(() async {
           await det.detectFacesFromBytes(
@@ -242,7 +250,9 @@ void main() {
 
     // ---------- S2: embedding loop ----------
     {
-      final det = await FaceDetector.create();
+      final det = await FaceDetector.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final faces = await det.detectFacesFromBytes(
         singleBytes,
         mode: FaceDetectionMode.full,
@@ -258,7 +268,9 @@ void main() {
 
     // ---------- S3: single face, full mode ----------
     {
-      final det = await FaceDetector.create();
+      final det = await FaceDetector.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       bench['s3_single_full'] = _stats(
         await _timeLoop(() async {
           await det.detectFacesFromBytes(
@@ -272,7 +284,9 @@ void main() {
 
     // ---------- S4: two faces, standard mode ----------
     {
-      final det = await FaceDetector.create();
+      final det = await FaceDetector.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       bench['s4_two_faces_std'] = _stats(
         await _timeLoop(() async {
           await det.detectFacesFromBytes(
@@ -286,7 +300,9 @@ void main() {
 
     // ---------- S5: ungated group shot, full mode ----------
     {
-      final det = await FaceDetector.create();
+      final det = await FaceDetector.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       bench['s5_group_full'] = _stats(
         await _timeLoop(() async {
           await det.detectFacesFromBytes(

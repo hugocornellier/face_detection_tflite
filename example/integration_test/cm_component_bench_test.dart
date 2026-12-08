@@ -48,7 +48,7 @@ void main() {
     // Detection (back camera model, the FaceDetector default).
     {
       final detBytes = (await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/${testNameFor(FaceDetectionModel.backCamera)}',
+        'assets/face_detection_tflite/models/${testNameFor(FaceDetectionModel.backCamera)}',
       )).buffer.asUint8List();
       final interp = await FaceDetection.createFromBuffer(
         detBytes,
@@ -81,7 +81,7 @@ void main() {
     // Mesh (468-point face landmark).
     {
       final meshBytes = (await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/$kFaceLandmarkModel',
+        'assets/face_detection_tflite/models/$kFaceLandmarkModel',
       )).buffer.asUint8List();
       final interp = await FaceLandmark.createFromBuffer(meshBytes);
       final compiled = await FaceLandmark.createCompiledFromBuffer(meshBytes);
@@ -98,7 +98,7 @@ void main() {
     // Iris.
     {
       final irisBytes = (await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/$kIrisLandmarkModel',
+        'assets/face_detection_tflite/models/$kIrisLandmarkModel',
       )).buffer.asUint8List();
       final interp = await IrisLandmark.createFromBuffer(irisBytes);
       final compiled = await IrisLandmark.createCompiledFromBuffer(irisBytes);
@@ -115,7 +115,7 @@ void main() {
     // Embedding.
     {
       final embBytes = (await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/mobilefacenet.tflite',
+        'assets/face_detection_tflite/models/mobilefacenet.tflite',
       )).buffer.asUint8List();
       final interp = await FaceEmbedding.createFromBuffer(embBytes);
       final compiled = await FaceEmbedding.createCompiledFromBuffer(embBytes);
@@ -133,7 +133,7 @@ void main() {
     for (final model in SegmentationModel.values) {
       final config = SegmentationConfig(model: model);
       final segBytes = (await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/${testModelFileFor(model)}',
+        'assets/face_detection_tflite/models/${testModelFileFor(model)}',
       )).buffer.asUint8List();
       final interp = await SelfieSegmentation.createFromBuffer(
         segBytes,

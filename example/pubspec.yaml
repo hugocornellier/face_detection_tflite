@@ -39,6 +39,8 @@ dev_dependencies:
     sdk: flutter
   integration_test:
     sdk: flutter
+  # Used by integration_test/model_loading_integration_test.dart.
+  http: ^1.3.0
   flutter_lints: ^6.0.0
   google_mlkit_face_detection: ^0.13.2
 
@@ -57,6 +59,8 @@ hooks:
 flutter:
   uses-material-design: true
   assets:
+    # Filled by `dart run face_detection_tflite:download_models --all`.
+    - assets/face_detection_tflite/models/
     - assets/samples/
     - assets/samples/embedding_test/
     - assets/samples/demo/

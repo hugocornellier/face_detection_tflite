@@ -24,6 +24,7 @@ void main() {
           useCompiledModel: true,
           accelerators: {Accelerator.cpu},
           precision: Precision.fp16,
+          loadModelBytes: FaceModelAssetLoader().call,
         );
       } on UnsupportedError {
         // fullSparse is the only model that intentionally throws; the default
@@ -56,6 +57,7 @@ void main() {
         useCompiledModel: true,
         accelerators: {Accelerator.gpu, Accelerator.cpu},
         precision: Precision.fp16,
+        loadModelBytes: FaceModelAssetLoader().call,
       );
       expect(detector.isReady, isTrue);
       await detector.dispose();

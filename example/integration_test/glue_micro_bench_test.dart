@@ -94,7 +94,10 @@ void main() {
       final roi = padded.region(cv.Rect(40, 40, full.cols, full.rows));
       expect(roi.isContinuous, isFalse, reason: 'ROI must be non-continuous');
 
-      final detector = await FaceDetector.create(useCompiledModel: true);
+      final detector = await FaceDetector.create(
+        useCompiledModel: true,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       try {
         final direct = await detector.detectFacesFromMat(
           full,
@@ -131,7 +134,10 @@ void main() {
     tiny.dispose();
 
     for (final compiled in [false, true]) {
-      final detector = await FaceDetector.create(useCompiledModel: compiled);
+      final detector = await FaceDetector.create(
+        useCompiledModel: compiled,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       try {
         final t = await _bench(() async {
           await detector.detectFacesFromMatBytes(

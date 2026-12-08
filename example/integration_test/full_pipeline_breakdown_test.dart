@@ -78,7 +78,10 @@ void main() {
 
     // --- End-to-end, both engines, both entry points ---
     for (final compiled in [false, true]) {
-      final detector = await FaceDetector.create(useCompiledModel: compiled);
+      final detector = await FaceDetector.create(
+        useCompiledModel: compiled,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       try {
         final tBytes = await _bench(() async {
           await detector.detectFacesFromBytes(

@@ -35,6 +35,7 @@ void main() {
 
     final detector = await FaceDetector.create(
       model: FaceDetectionModel.backCamera,
+      loadModelBytes: FaceModelAssetLoader().call,
     );
 
     final clips =

@@ -23,7 +23,7 @@ void main() {
   group('Golden A: model-only I/O vs official MediaPipe testdata', () {
     test('reproduces face_blendshapes_out from face_blendshapes_in', () async {
       final ByteData data = await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/face_blendshapes.tflite',
+        'assets/face_detection_tflite/models/face_blendshapes.tflite',
       );
       final FaceBlendshapesModel model =
           await FaceBlendshapesModel.createFromBuffer(
@@ -55,7 +55,7 @@ void main() {
 
     setUpAll(() async {
       detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
     });
 
     tearDownAll(() => detector.dispose());
@@ -163,7 +163,7 @@ void main() {
 
     test('shut-eye landmarks yield high eyeBlink (low eye-open)', () async {
       final ByteData data = await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/face_blendshapes.tflite',
+        'assets/face_detection_tflite/models/face_blendshapes.tflite',
       );
       final FaceBlendshapesModel model =
           await FaceBlendshapesModel.createFromBuffer(
@@ -216,10 +216,13 @@ void main() {
       final Uint8List bytes = data.buffer.asUint8List();
 
       final FaceDetector interp = FaceDetector();
-      await interp.initialize();
+      await interp.initialize(loadModelBytes: FaceModelAssetLoader().call);
       final FaceDetector compiled = FaceDetector();
       try {
-        await compiled.initialize(useCompiledModel: true);
+        await compiled.initialize(
+          useCompiledModel: true,
+          loadModelBytes: FaceModelAssetLoader().call,
+        );
       } catch (e) {
         // CompiledModel needs a supported delegate (e.g. Metal). If the runner
         // lacks it, skip rather than fail the classification parity check.

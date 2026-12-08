@@ -18,7 +18,7 @@ void main() {
       final detector = FaceDetector();
       expect(detector.isReady, false);
 
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       expect(detector.isReady, true);
 
       detector.dispose();
@@ -26,17 +26,20 @@ void main() {
 
     test('initialize throws when called twice without dispose', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       expect(detector.isReady, true);
 
-      await expectLater(detector.initialize(), throwsA(isA<StateError>()));
+      await expectLater(
+        detector.initialize(loadModelBytes: FaceModelAssetLoader().call),
+        throwsA(isA<StateError>()),
+      );
 
       await detector.dispose();
     });
 
     test('should handle multiple dispose calls', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       detector.dispose();
 
       try {
@@ -69,7 +72,7 @@ void main() {
 
     test('should handle invalid image bytes gracefully', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final invalidBytes = Uint8List.fromList([1, 2, 3, 4, 5]);
 
@@ -89,7 +92,7 @@ void main() {
 
     setUpAll(() async {
       detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
     });
 
     tearDownAll(() {
@@ -247,7 +250,7 @@ void main() {
 
     setUpAll(() async {
       detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
     });
 
     tearDownAll(() {
@@ -352,7 +355,7 @@ void main() {
 
     setUpAll(() async {
       detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final ByteData data = await rootBundle.load(
         'assets/samples/landmark-ex1.jpg',
@@ -472,7 +475,7 @@ void main() {
 
     setUpAll(() async {
       detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
     });
 
     tearDownAll(() {
@@ -522,7 +525,7 @@ void main() {
 
     setUpAll(() async {
       detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
     });
 
     tearDownAll(() {
@@ -571,7 +574,7 @@ void main() {
 
     setUpAll(() async {
       detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
     });
 
     tearDownAll(() {
@@ -821,7 +824,7 @@ void main() {
 
     setUpAll(() async {
       detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
     });
 
     tearDownAll(() async {
@@ -832,7 +835,7 @@ void main() {
 
     test('initialize creates ready instance', () async {
       final ownDetector = FaceDetector();
-      await ownDetector.initialize();
+      await ownDetector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       expect(ownDetector.isReady, true);
 
@@ -841,7 +844,7 @@ void main() {
 
     test('isReady returns false after dispose', () async {
       final ownDetector = FaceDetector();
-      await ownDetector.initialize();
+      await ownDetector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       expect(ownDetector.isReady, true);
 
       await ownDetector.dispose();
@@ -851,7 +854,7 @@ void main() {
 
     test('detectFaces throws after dispose', () async {
       final ownDetector = FaceDetector();
-      await ownDetector.initialize();
+      await ownDetector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       await ownDetector.dispose();
 
       final bytes = TestUtils.createDummyImageBytes();
@@ -864,7 +867,7 @@ void main() {
 
     test('dispose can be called multiple times safely', () async {
       final ownDetector = FaceDetector();
-      await ownDetector.initialize();
+      await ownDetector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       await ownDetector.dispose();
       await ownDetector.dispose();
@@ -874,7 +877,7 @@ void main() {
 
     test('detectFacesFromMat throws after dispose', () async {
       final ownDetector = FaceDetector();
-      await ownDetector.initialize();
+      await ownDetector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       await ownDetector.dispose();
 
       final mat = cv.Mat.zeros(100, 100, cv.MatType.CV_8UC3);
@@ -902,6 +905,7 @@ void main() {
         model: FaceDetectionModel.frontCamera,
         performanceConfig: PerformanceConfig.xnnpack(numThreads: 2),
         meshPoolSize: 2,
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       expect(customDetector.isReady, true);
@@ -997,7 +1001,9 @@ void main() {
 
     test('two FaceDetector instances produce identical results', () async {
       final secondDetector = FaceDetector();
-      await secondDetector.initialize();
+      await secondDetector.initialize(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final ByteData data = await rootBundle.load(
         'assets/samples/landmark-ex1.jpg',
@@ -1053,7 +1059,9 @@ void main() {
       'detectFacesFromMat produces consistent results across instances',
       () async {
         final secondDetector = FaceDetector();
-        await secondDetector.initialize();
+        await secondDetector.initialize(
+          loadModelBytes: FaceModelAssetLoader().call,
+        );
 
         final ByteData data = await rootBundle.load(
           'assets/samples/landmark-ex1.jpg',
@@ -1151,7 +1159,7 @@ void main() {
 
     setUpAll(() async {
       detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
     });
 
     tearDownAll(() {
@@ -1396,7 +1404,7 @@ void main() {
 
     setUpAll(() async {
       detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
     });
 
     tearDownAll(() async {
@@ -1454,7 +1462,9 @@ void main() {
 
     test('embeddings from two instances should match', () async {
       final secondDetector = FaceDetector();
-      await secondDetector.initialize();
+      await secondDetector.initialize(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final ByteData data = await rootBundle.load(
         'assets/samples/landmark-ex1.jpg',
@@ -1490,7 +1500,7 @@ void main() {
 
     test('getFaceEmbedding throws after dispose', () async {
       final ownDetector = FaceDetector();
-      await ownDetector.initialize();
+      await ownDetector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final ByteData data = await rootBundle.load(
         'assets/samples/landmark-ex1.jpg',
@@ -1518,7 +1528,7 @@ void main() {
 
     setUpAll(() async {
       detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
     });
 
     tearDownAll(() {
@@ -1591,7 +1601,9 @@ void main() {
 
     setUpAll(() async {
       regularDetector = FaceDetector();
-      await regularDetector.initialize();
+      await regularDetector.initialize(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
     });
 
     tearDownAll(() async {

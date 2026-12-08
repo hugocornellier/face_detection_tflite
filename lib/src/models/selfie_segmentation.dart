@@ -167,9 +167,15 @@ class SelfieSegmentation with _TfliteModelDisposable {
   ///   config: SegmentationConfig(model: SegmentationModel.multiclass),
   /// );
   /// ```
+  ///
+  /// [loadModelBytes] loads a model file by its bare name, such as
+  /// `selfie_segmenter.tflite`. Null uses a shared [FaceModelDownloader]
+  /// that downloads from the models-v1 release on first use and caches
+  /// the files; pass `FaceModelAssetLoader().call` to load models the app
+  /// bundled with `dart run face_detection_tflite:download_models`.
   static Future<SelfieSegmentation> create({
     SegmentationConfig config = const SegmentationConfig(),
-    ModelBytesLoader? loadModelBytes,
+    Future<Uint8List> Function(String modelFileName)? loadModelBytes,
   }) async {
     final effectiveModel = config.model;
     final modelFile = segmentationModelFile(effectiveModel);
@@ -177,14 +183,8 @@ class SelfieSegmentation with _TfliteModelDisposable {
     final obj = await _createWithLoader(
       config: config,
       loadInterpreter: (options) async {
-        if (loadModelBytes != null) {
-          final bytes = await loadModelBytes(modelFile);
-          return Interpreter.fromBuffer(bytes, options: options);
-        }
-        return Interpreter.fromAsset(
-          'packages/face_detection_tflite/assets/models/$modelFile',
-          options: options,
-        );
+        final bytes = await resolveModelBytesLoader(loadModelBytes)(modelFile);
+        return Interpreter.fromBuffer(bytes, options: options);
       },
       loadErrorCode: SegmentationError.modelNotFound,
       loadErrorPrefix: 'Failed to load model $modelFile',
@@ -206,10 +206,8 @@ class SelfieSegmentation with _TfliteModelDisposable {
   ///
   /// Example:
   /// ```dart
-  /// final bytes = await rootBundle.load('assets/models/selfie_segmenter.tflite');
-  /// final segmenter = await SelfieSegmentation.createFromBuffer(
-  ///   bytes.buffer.asUint8List(),
-  /// );
+  /// final bytes = await FaceModelDownloader().call('selfie_segmenter.tflite');
+  /// final segmenter = await SelfieSegmentation.createFromBuffer(bytes);
   /// ```
   static Future<SelfieSegmentation> createFromBuffer(
     Uint8List modelBytes, {

@@ -34,7 +34,10 @@ void main() {
   group('FaceDetectionModel.frontCamera', () {
     test('should initialize and detect faces', () async {
       final detector = FaceDetector();
-      await detector.initialize(model: FaceDetectionModel.frontCamera);
+      await detector.initialize(
+        model: FaceDetectionModel.frontCamera,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       expect(detector.isReady, true);
 
       final ByteData data = await rootBundle.load(
@@ -61,7 +64,10 @@ void main() {
 
     test('should work with fast mode', () async {
       final detector = FaceDetector();
-      await detector.initialize(model: FaceDetectionModel.frontCamera);
+      await detector.initialize(
+        model: FaceDetectionModel.frontCamera,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final ByteData data = await rootBundle.load(
         'assets/samples/landmark-ex1.jpg',
@@ -82,7 +88,10 @@ void main() {
 
     test('should detect faces in close-up images', () async {
       final detector = FaceDetector();
-      await detector.initialize(model: FaceDetectionModel.frontCamera);
+      await detector.initialize(
+        model: FaceDetectionModel.frontCamera,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final ByteData data = await rootBundle.load(
         'assets/samples/iris-detection-ex1.jpg',
@@ -108,7 +117,10 @@ void main() {
   group('FaceDetectionModel.backCamera', () {
     test('should initialize and detect faces', () async {
       final detector = FaceDetector();
-      await detector.initialize(model: FaceDetectionModel.backCamera);
+      await detector.initialize(
+        model: FaceDetectionModel.backCamera,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       expect(detector.isReady, true);
 
       final ByteData data = await rootBundle.load(
@@ -135,7 +147,10 @@ void main() {
 
     test('should work with all detection modes', () async {
       final detector = FaceDetector();
-      await detector.initialize(model: FaceDetectionModel.backCamera);
+      await detector.initialize(
+        model: FaceDetectionModel.backCamera,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final ByteData data = await rootBundle.load(
         'assets/samples/landmark-ex1.jpg',
@@ -162,7 +177,10 @@ void main() {
 
     test('should detect multiple faces', () async {
       final detector = FaceDetector();
-      await detector.initialize(model: FaceDetectionModel.backCamera);
+      await detector.initialize(
+        model: FaceDetectionModel.backCamera,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final ByteData data = await rootBundle.load(
         'assets/samples/group-shot-bounding-box-ex1.jpeg',
@@ -188,7 +206,10 @@ void main() {
   group('FaceDetectionModel.shortRange', () {
     test('should initialize and detect faces', () async {
       final detector = FaceDetector();
-      await detector.initialize(model: FaceDetectionModel.shortRange);
+      await detector.initialize(
+        model: FaceDetectionModel.shortRange,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       expect(detector.isReady, true);
 
       final ByteData data = await rootBundle.load(
@@ -218,7 +239,10 @@ void main() {
 
     test('should work well with close-up face images', () async {
       final detector = FaceDetector();
-      await detector.initialize(model: FaceDetectionModel.shortRange);
+      await detector.initialize(
+        model: FaceDetectionModel.shortRange,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final testCases = [
         'assets/samples/iris-detection-ex1.jpg',
@@ -249,7 +273,10 @@ void main() {
   group('FaceDetectionModel.full', () {
     test('should initialize and detect faces', () async {
       final detector = FaceDetector();
-      await detector.initialize(model: FaceDetectionModel.full);
+      await detector.initialize(
+        model: FaceDetectionModel.full,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       expect(detector.isReady, true);
 
       final ByteData data = await rootBundle.load(
@@ -276,7 +303,10 @@ void main() {
 
     test('should handle various image sizes', () async {
       final detector = FaceDetector();
-      await detector.initialize(model: FaceDetectionModel.full);
+      await detector.initialize(
+        model: FaceDetectionModel.full,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       for (final entry in testImages.entries) {
         final ByteData data = await rootBundle.load(entry.key);
@@ -298,7 +328,10 @@ void main() {
   group('FaceDetectionModel.fullSparse', () {
     test('should initialize and detect faces', () async {
       final detector = FaceDetector();
-      await detector.initialize(model: FaceDetectionModel.fullSparse);
+      await detector.initialize(
+        model: FaceDetectionModel.fullSparse,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       expect(detector.isReady, true);
 
       final ByteData data = await rootBundle.load(
@@ -324,7 +357,10 @@ void main() {
 
     test('should work with all detection modes', () async {
       final detector = FaceDetector();
-      await detector.initialize(model: FaceDetectionModel.fullSparse);
+      await detector.initialize(
+        model: FaceDetectionModel.fullSparse,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final ByteData data = await rootBundle.load(
         'assets/samples/landmark-ex1.jpg',
@@ -351,7 +387,10 @@ void main() {
 
       for (final model in FaceDetectionModel.values) {
         final detector = FaceDetector();
-        await detector.initialize(model: model);
+        await detector.initialize(
+          model: model,
+          loadModelBytes: FaceModelAssetLoader().call,
+        );
 
         final faces = await detector.detectFacesFromBytes(
           bytes,
@@ -383,7 +422,10 @@ void main() {
 
       for (final model in FaceDetectionModel.values) {
         final detector = FaceDetector();
-        await detector.initialize(model: model);
+        await detector.initialize(
+          model: model,
+          loadModelBytes: FaceModelAssetLoader().call,
+        );
 
         final faces = await detector.detectFacesFromBytes(
           bytes,
@@ -422,7 +464,10 @@ void main() {
       'detection results should be consistent across multiple runs',
       () async {
         final detector = FaceDetector();
-        await detector.initialize(model: FaceDetectionModel.backCamera);
+        await detector.initialize(
+          model: FaceDetectionModel.backCamera,
+          loadModelBytes: FaceModelAssetLoader().call,
+        );
 
         final ByteData data = await rootBundle.load(
           'assets/samples/landmark-ex1.jpg',
@@ -452,7 +497,10 @@ void main() {
   group('FaceDetector with different models', () {
     test('should work with frontCamera model', () async {
       final detector = FaceDetector();
-      await detector.initialize(model: FaceDetectionModel.frontCamera);
+      await detector.initialize(
+        model: FaceDetectionModel.frontCamera,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final ByteData data = await rootBundle.load(
         'assets/samples/landmark-ex1.jpg',
@@ -472,7 +520,10 @@ void main() {
 
     test('should work with shortRange model', () async {
       final detector = FaceDetector();
-      await detector.initialize(model: FaceDetectionModel.shortRange);
+      await detector.initialize(
+        model: FaceDetectionModel.shortRange,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final ByteData data = await rootBundle.load(
         'assets/samples/iris-detection-ex1.jpg',
@@ -492,7 +543,10 @@ void main() {
 
     test('should work with fullSparse model', () async {
       final detector = FaceDetector();
-      await detector.initialize(model: FaceDetectionModel.fullSparse);
+      await detector.initialize(
+        model: FaceDetectionModel.fullSparse,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final ByteData data = await rootBundle.load(
         'assets/samples/landmark-ex1.jpg',

@@ -26,8 +26,14 @@ void main() {
   });
 
   test('CompiledModel embedding matches Interpreter embedding', () async {
-    final interp = await FaceDetector.create(useCompiledModel: false);
-    final compiled = await FaceDetector.create(useCompiledModel: true);
+    final interp = await FaceDetector.create(
+      useCompiledModel: false,
+      loadModelBytes: FaceModelAssetLoader().call,
+    );
+    final compiled = await FaceDetector.create(
+      useCompiledModel: true,
+      loadModelBytes: FaceModelAssetLoader().call,
+    );
     try {
       final interpFaces = await interp.detectFacesFromBytes(
         faceBytes,
@@ -69,11 +75,13 @@ void main() {
         withSegmentation: true,
         segmentationConfig: config,
         useCompiledModel: false,
+        loadModelBytes: FaceModelAssetLoader().call,
       );
       final compiled = await FaceDetector.create(
         withSegmentation: true,
         segmentationConfig: config,
         useCompiledModel: true,
+        loadModelBytes: FaceModelAssetLoader().call,
       );
       try {
         final maskA = await interp.getSegmentationMask(faceBytes);
@@ -130,6 +138,7 @@ void main() {
         model: SegmentationModel.general,
       ),
       useCompiledModel: true,
+      loadModelBytes: FaceModelAssetLoader().call,
     );
     try {
       final mask = await detector.getSegmentationMask(faceBytes);
@@ -150,7 +159,7 @@ void main() {
     // LiteRT Next compiles it; verify the compiled output actually matches
     // the Interpreter rather than trusting compilation success.
     final segBytes = (await rootBundle.load(
-      'packages/face_detection_tflite/assets/models/${testModelFileFor(SegmentationModel.general)}',
+      'assets/face_detection_tflite/models/${testModelFileFor(SegmentationModel.general)}',
     )).buffer.asUint8List();
 
     final interp = await SelfieSegmentation.createFromBuffer(segBytes);

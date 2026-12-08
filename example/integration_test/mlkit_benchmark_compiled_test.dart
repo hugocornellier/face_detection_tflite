@@ -89,10 +89,16 @@ void main() {
 
     setUpAll(() async {
       tfliteInterp = FaceDetector();
-      await tfliteInterp.initialize(useCompiledModel: false);
+      await tfliteInterp.initialize(
+        useCompiledModel: false,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       tfliteCompiled = FaceDetector();
-      await tfliteCompiled.initialize(useCompiledModel: true);
+      await tfliteCompiled.initialize(
+        useCompiledModel: true,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       mlkitDetector = mlkit.FaceDetector(
         options: mlkit.FaceDetectorOptions(

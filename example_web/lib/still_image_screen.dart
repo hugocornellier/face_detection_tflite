@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
 
 import 'engine_settings.dart';
+import 'model_loader.dart';
 import 'segmentation_rendering.dart';
 
 class StillImageScreen extends StatefulWidget {
@@ -112,6 +113,7 @@ class _StillImageScreenState extends State<StillImageScreen> {
         precision: _engine.precision,
         withSegmentation: _showSegmentation,
         segmentationConfig: SegmentationConfig(model: _segmentationModel),
+        loadModelBytes: loadFaceModel,
       );
       setState(() {
         final backend =

@@ -39,6 +39,7 @@ Future<List<int>> _run(PerformanceConfig config, cv.Mat mat) async {
       performanceConfig: config,
       useIsolate: false,
     ),
+    loadModelBytes: FaceModelAssetLoader().call,
   );
   for (int i = 0; i < warmup; i++) {
     await seg.call(mat);

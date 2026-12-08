@@ -70,6 +70,7 @@ void main() {
       segmentationConfig: SegmentationConfig(
         model: SegmentationModel.multiclass,
       ),
+      loadModelBytes: FaceModelAssetLoader().call,
     );
 
     final clips =

@@ -43,7 +43,7 @@ void main() {
   group('Concurrent Detection Calls', () {
     test('should handle concurrent detectFaces calls safely', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final bytes = testImages['assets/samples/landmark-ex1.jpg']!;
 
@@ -72,7 +72,7 @@ void main() {
 
     test('should handle concurrent calls with different modes', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final bytes = testImages['assets/samples/landmark-ex1.jpg']!;
 
@@ -105,7 +105,7 @@ void main() {
 
     test('should handle concurrent embedding calls', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final bytes = testImages['assets/samples/landmark-ex1.jpg']!;
 
@@ -145,9 +145,9 @@ void main() {
       final detector3 = FaceDetector();
 
       await Future.wait([
-        detector1.initialize(),
-        detector2.initialize(),
-        detector3.initialize(),
+        detector1.initialize(loadModelBytes: FaceModelAssetLoader().call),
+        detector2.initialize(loadModelBytes: FaceModelAssetLoader().call),
+        detector3.initialize(loadModelBytes: FaceModelAssetLoader().call),
       ]);
 
       expect(detector1.isReady, true);
@@ -175,9 +175,9 @@ void main() {
 
     test('should work with multiple detector instances', () async {
       final detector1 = FaceDetector();
-      await detector1.initialize();
+      await detector1.initialize(loadModelBytes: FaceModelAssetLoader().call);
       final detector2 = FaceDetector();
-      await detector2.initialize();
+      await detector2.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final bytes = testImages['assets/samples/landmark-ex1.jpg']!;
 
@@ -200,7 +200,7 @@ void main() {
   group('Rapid Successive Calls', () {
     test('should handle rapid fire detection calls', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final bytes = testImages['assets/samples/landmark-ex1.jpg']!;
 
@@ -233,7 +233,7 @@ void main() {
 
     test('should handle rapid mode switching', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final bytes = testImages['assets/samples/landmark-ex1.jpg']!;
 
@@ -248,7 +248,7 @@ void main() {
 
     test('should handle rapid image switching', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final images = testImages.values.toList();
 
@@ -268,7 +268,7 @@ void main() {
   group('Memory Stability', () {
     test('should not leak memory with repeated detection', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final bytes = testImages['assets/samples/landmark-ex1.jpg']!;
 
@@ -293,7 +293,7 @@ void main() {
 
     test('should not leak memory with repeated embedding generation', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final bytes = testImages['assets/samples/landmark-ex1.jpg']!;
 
@@ -320,7 +320,7 @@ void main() {
 
       for (int i = 0; i < cycles; i++) {
         final detector = FaceDetector();
-        await detector.initialize();
+        await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
         final bytes = testImages['assets/samples/landmark-ex1.jpg']!;
         final faces = await detector.detectFacesFromBytes(
@@ -339,7 +339,7 @@ void main() {
   group('Multi-Face Stress Tests', () {
     test('should handle group photo detection repeatedly', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final bytes =
           testImages['assets/samples/group-shot-bounding-box-ex1.jpeg']!;
@@ -375,7 +375,7 @@ void main() {
 
     test('should handle batch embeddings for all faces', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final bytes =
           testImages['assets/samples/group-shot-bounding-box-ex1.jpeg']!;
@@ -405,7 +405,7 @@ void main() {
   group('FaceDetector Concurrency (multiple instances)', () {
     test('should handle concurrent calls on two detectors', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final bytes = testImages['assets/samples/landmark-ex1.jpg']!;
 
@@ -433,7 +433,7 @@ void main() {
 
       for (int i = 0; i < cycles; i++) {
         final detector = FaceDetector();
-        await detector.initialize();
+        await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
         final bytes = testImages['assets/samples/landmark-ex1.jpg']!;
         final faces = await detector.detectFacesFromBytes(
@@ -452,7 +452,7 @@ void main() {
   group('Mixed Workload', () {
     test('should handle mixed detection and embedding workload', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final singleFaceBytes = testImages['assets/samples/landmark-ex1.jpg']!;
       final groupBytes =
@@ -493,7 +493,7 @@ void main() {
   group('Error Recovery Under Load', () {
     test('should recover from invalid image during stress test', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final validBytes = testImages['assets/samples/landmark-ex1.jpg']!;
       final invalidBytes = Uint8List.fromList([1, 2, 3, 4, 5]);
@@ -528,7 +528,7 @@ void main() {
   group('Benchmark', () {
     test('FaceDetector detection latency under load', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final bytes = testImages['assets/samples/landmark-ex1.jpg']!;
 

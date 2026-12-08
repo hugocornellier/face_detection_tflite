@@ -159,7 +159,7 @@ packages:
       path: ".."
       relative: true
     source: path
-    version: "6.10.2"
+    version: "7.0.0"
   fake_async:
     dependency: transitive
     description:
@@ -346,7 +346,7 @@ packages:
     source: hosted
     version: "0.15.6"
   http:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: http
       sha256: "87721a4a50b19c7f1d49001e51409bddc46303966ce89a65af4f4e6004896412"

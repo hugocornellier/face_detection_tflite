@@ -11,6 +11,7 @@ void main() {
   ) async {
     final FaceDetector detector = await FaceDetector.create(
       enableTracking: true,
+      loadModelBytes: FaceModelAssetLoader().call,
     );
     try {
       final ByteData data = await rootBundle.load(

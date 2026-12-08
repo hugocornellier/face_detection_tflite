@@ -10,8 +10,8 @@ import 'package:web/web.dart' as web;
 
 import '../../shared/face_model_config.dart' show segmentationModelFile;
 import '../../shared/face_types.dart';
-import '../../shared/model_bytes_loader.dart';
-import '../../shared/model_bytes_source.dart';
+import '../../model_loading/face_detection_tflite_model_downloader.dart'
+    show resolveModelBytesLoader;
 import 'web_model_runner.dart';
 
 /// Selfie segmentation runner for web. Loads `selfie_segmenter.tflite`,
@@ -46,7 +46,7 @@ class SelfieSegmentationWeb {
   Future<void> initialize({
     SegmentationModel model = SegmentationModel.general,
     WebRunnerConfig config = const WebRunnerConfig(),
-    ModelBytesLoader? loadModelBytes,
+    Future<Uint8List> Function(String modelFileName)? loadModelBytes,
   }) async {
     if (_initialized) await dispose();
 
@@ -54,9 +54,8 @@ class SelfieSegmentationWeb {
     _isMulticlass = model == SegmentationModel.multiclass;
 
     final String fileName = segmentationModelFile(model);
-    final Uint8List bytes = await loadModelBytesOrAsset(
+    final Uint8List bytes = await resolveModelBytesLoader(loadModelBytes)(
       fileName,
-      loadModelBytes,
     );
 
     final runner = await WebModelRunner.create(

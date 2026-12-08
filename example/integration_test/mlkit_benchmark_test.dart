@@ -226,7 +226,9 @@ void main() {
 
       setUpAll(() async {
         tfliteDetector = FaceDetector();
-        await tfliteDetector.initialize();
+        await tfliteDetector.initialize(
+          loadModelBytes: FaceModelAssetLoader().call,
+        );
 
         mlkitDetector = mlkit.FaceDetector(
           options: mlkit.FaceDetectorOptions(

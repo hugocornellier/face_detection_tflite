@@ -95,7 +95,7 @@ class FaceDetector {
     double minFacePresenceConfidence = kDefaultMinFacePresenceConfidence,
     bool enableTracking = false,
     int maxMissedFrames = kDefaultMaxMissedFrames,
-    ModelBytesLoader? loadModelBytes,
+    Future<Uint8List> Function(String modelFileName)? loadModelBytes,
     // Web-only knobs; accepted here for API parity but ignored on native.
     bool useLiteRt = false,
     String liteRtAccelerator = 'auto',
@@ -130,6 +130,7 @@ class FaceDetector {
   double _minFaceSize = 0.0;
   double _minFacePresenceConfidence = kDefaultMinFacePresenceConfidence;
   final TemporalTrackingController _tracking = TemporalTrackingController();
+  Future<Uint8List> Function(String modelFileName)? _loadModelBytes;
 
   /// Minimum detection confidence (0.0 to 1.0) a face must have to be returned.
   ///
@@ -277,11 +278,17 @@ class FaceDetector {
   /// camera frames dropped before they reached the detector, so raise it when
   /// frames are processed far apart. Negative values throw [ArgumentError].
   /// Only meaningful when [enableTracking] is true.
-  /// The [loadModelBytes] callback, when provided, sources every model's raw
-  /// TFLite bytes instead of the bundled package assets. It receives the bare
-  /// model file name (for example `face_landmark.tflite`) and must return the
-  /// full file contents. Use it to load models downloaded at runtime so they
-  /// do not need to ship inside the app binary.
+  ///
+  /// [loadModelBytes] loads a model file by its bare name, such as
+  /// `face_landmark.tflite`. Null uses a shared [FaceModelDownloader] that
+  /// downloads from the models-v1 release on first use and caches the files;
+  /// pass `FaceModelAssetLoader().call` to load models the app bundled with
+  /// `dart run face_detection_tflite:download_models`. [initialize] loads the
+  /// detection model of [model] plus `face_landmark.tflite`,
+  /// `iris_landmark.tflite`, `mobilefacenet.tflite` and
+  /// `face_blendshapes.tflite` (and the segmentation model when
+  /// [withSegmentation] is true). The same function is reused by
+  /// [initializeSegmentation] when that call does not pass its own.
   ///
   /// Example:
   /// ```dart
@@ -315,7 +322,7 @@ class FaceDetector {
     double minFacePresenceConfidence = kDefaultMinFacePresenceConfidence,
     bool enableTracking = false,
     int maxMissedFrames = kDefaultMaxMissedFrames,
-    ModelBytesLoader? loadModelBytes,
+    Future<Uint8List> Function(String modelFileName)? loadModelBytes,
     // Web-only knobs; accepted here for API parity but ignored on native.
     bool useLiteRt = false,
     String liteRtAccelerator = 'auto',
@@ -347,19 +354,20 @@ class FaceDetector {
     IsolateRpcClient? segmentationRpc;
 
     try {
+      final load = resolveModelBytesLoader(loadModelBytes);
       final modelFutures = [
-        _loadModelBytes(faceDetectionModelFile(model), loadModelBytes),
-        _loadModelBytes(kFaceLandmarkModel, loadModelBytes),
-        _loadModelBytes(kIrisLandmarkModel, loadModelBytes),
-        _loadModelBytes(kEmbeddingModel, loadModelBytes),
-        _loadModelBytes(kFaceBlendshapesModel, loadModelBytes),
+        load(faceDetectionModelFile(model)),
+        load(kFaceLandmarkModel),
+        load(kIrisLandmarkModel),
+        load(kEmbeddingModel),
+        load(kFaceBlendshapesModel),
       ];
 
       if (withSegmentation) {
         final effectiveSegModel =
             segmentationConfig?.model ?? SegmentationModel.general;
         final segModelFile = segmentationModelFile(effectiveSegModel);
-        modelFutures.add(_loadModelBytes(segModelFile, loadModelBytes));
+        modelFutures.add(load(segModelFile));
       }
 
       final results = await Future.wait(modelFutures);
@@ -395,6 +403,7 @@ class FaceDetector {
 
       _worker = worker;
       _segmentationRpc = segmentationRpc;
+      _loadModelBytes = loadModelBytes;
     } catch (e) {
       await segmentationRpc?.disposeGracefully(disposeOp: 'dispose');
       if (worker.isReady) {
@@ -407,21 +416,6 @@ class FaceDetector {
     }
   }
 
-  /// Loads one model's raw bytes, via [loader] when provided or from the
-  /// bundled package assets otherwise.
-  static Future<Uint8List> _loadModelBytes(
-    String modelFileName,
-    ModelBytesLoader? loader,
-  ) async {
-    if (loader != null) {
-      return loader(modelFileName);
-    }
-    final data = await rootBundle.load(
-      'packages/face_detection_tflite/assets/models/$modelFileName',
-    );
-    return data.buffer.asUint8List();
-  }
-
   /// Initializes the optional segmentation model.
   ///
   /// Call this after [initialize] to enable segmentation features.
@@ -429,8 +423,12 @@ class FaceDetector {
   ///
   /// [config]: Segmentation configuration. If null, uses [SegmentationConfig.safe].
   ///
-  /// [loadModelBytes]: Optional override for sourcing the model bytes; see
-  /// [initialize].
+  /// [loadModelBytes]: loads a model file by its bare name, such as
+  /// `selfie_segmenter.tflite`. Null reuses the function passed to
+  /// [initialize], and when that was null too, a shared [FaceModelDownloader]
+  /// that downloads from the models-v1 release on first use and caches the
+  /// files; pass `FaceModelAssetLoader().call` to load models the app bundled
+  /// with `dart run face_detection_tflite:download_models`.
   ///
   /// Throws [SegmentationException] on model load failure.
   ///
@@ -446,7 +444,7 @@ class FaceDetector {
     SegmentationConfig? config,
     Set<Accelerator>? accelerators,
     Precision? precision,
-    ModelBytesLoader? loadModelBytes,
+    Future<Uint8List> Function(String modelFileName)? loadModelBytes,
   }) async {
     _requireReady();
     if (_segmentationInitialized) return;
@@ -455,7 +453,9 @@ class FaceDetector {
     final effectiveConfig = config ?? SegmentationConfig.safe;
     final segModelFile = segmentationModelFile(effectiveConfig.model);
     final segmentationRpc = IsolateRpcClient();
-    final modelBytes = await _loadModelBytes(segModelFile, loadModelBytes);
+    final modelBytes = await resolveModelBytesLoader(
+      loadModelBytes ?? _loadModelBytes,
+    )(segModelFile);
     try {
       await _spawnSegmentationIsolate(
         rpc: segmentationRpc,
@@ -1082,6 +1082,7 @@ class FaceDetector {
     _segmentationRpc = null;
     _segmentationInitialized = false;
     _worker = null;
+    _loadModelBytes = null;
     _tracking.configure(enabled: false);
 
     await segmentationRpc?.disposeGracefully(disposeOp: 'dispose');

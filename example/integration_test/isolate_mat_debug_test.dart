@@ -22,6 +22,7 @@ void main() {
           mode: PerformanceMode.disabled,
           numThreads: 1,
         ),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
       final faces = await d.detectFacesFromBytes(
         bytes,
@@ -41,7 +42,7 @@ void main() {
 
     for (int i = 0; i < 15; i++) {
       final d = FaceDetector();
-      await d.initialize();
+      await d.initialize(loadModelBytes: FaceModelAssetLoader().call);
       final faces = await d.detectFacesFromBytes(
         bytes,
         mode: FaceDetectionMode.fast,

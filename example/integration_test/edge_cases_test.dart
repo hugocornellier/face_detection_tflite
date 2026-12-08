@@ -31,7 +31,7 @@ void main() {
 
   setUpAll(() async {
     detector = FaceDetector();
-    await detector.initialize();
+    await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
     final data = await rootBundle.load('assets/samples/landmark-ex1.jpg');
     validFaceImage = data.buffer.asUint8List();
@@ -556,7 +556,7 @@ void main() {
   group('FaceDetector Edge Cases (background isolate)', () {
     test('should handle tiny image', () async {
       final isolate = FaceDetector();
-      await isolate.initialize();
+      await isolate.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final bytes = ImageGenerator.create1x1Png();
       final faces = await isolate.detectFacesFromBytes(
@@ -571,7 +571,7 @@ void main() {
 
     test('should handle detectFaces then getFaceEmbedding', () async {
       final isolate = FaceDetector();
-      await isolate.initialize();
+      await isolate.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final faces = await isolate.detectFacesFromBytes(
         validFaceImage,
@@ -591,7 +591,7 @@ void main() {
 
     test('should throw after dispose', () async {
       final isolate = FaceDetector();
-      await isolate.initialize();
+      await isolate.initialize(loadModelBytes: FaceModelAssetLoader().call);
       await isolate.dispose();
 
       expect(

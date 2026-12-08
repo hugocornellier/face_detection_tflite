@@ -66,7 +66,9 @@ void main() {
       'getFaceEmbedding should throw StateError before initialize',
       () async {
         final initDetector = FaceDetector();
-        await initDetector.initialize();
+        await initDetector.initialize(
+          loadModelBytes: FaceModelAssetLoader().call,
+        );
         final faces = await initDetector.detectFacesFromBytes(validImageBytes);
         initDetector.dispose();
 
@@ -100,11 +102,11 @@ void main() {
     test('should handle multiple initialize calls', () async {
       final detector = FaceDetector();
 
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       expect(detector.isReady, true);
 
       detector.dispose();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       expect(detector.isReady, true);
 
       final faces = await detector.detectFacesFromBytes(validImageBytes);
@@ -116,14 +118,20 @@ void main() {
     test('should handle initialize with different models', () async {
       final detector = FaceDetector();
 
-      await detector.initialize(model: FaceDetectionModel.frontCamera);
+      await detector.initialize(
+        model: FaceDetectionModel.frontCamera,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       expect(detector.isReady, true);
 
       final faces1 = await detector.detectFacesFromBytes(validImageBytes);
       expect(faces1, isNotEmpty);
 
       detector.dispose();
-      await detector.initialize(model: FaceDetectionModel.backCamera);
+      await detector.initialize(
+        model: FaceDetectionModel.backCamera,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       expect(detector.isReady, true);
 
       final faces2 = await detector.detectFacesFromBytes(validImageBytes);
@@ -136,7 +144,7 @@ void main() {
   group('Disposal Behavior', () {
     test('should handle dispose properly', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       expect(detector.isReady, true);
 
       detector.dispose();
@@ -144,7 +152,7 @@ void main() {
 
     test('should handle double dispose gracefully', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       detector.dispose();
 
@@ -159,7 +167,7 @@ void main() {
   group('Recovery After Errors', () {
     test('should recover after invalid image bytes', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final invalidBytes = Uint8List.fromList([1, 2, 3, 4, 5]);
       try {
@@ -177,7 +185,7 @@ void main() {
 
     test('should recover after empty image', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       try {
         await detector.detectFacesFromBytes(Uint8List(0));
@@ -193,7 +201,7 @@ void main() {
 
     test('should recover after processing image with no faces', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final noFaceMat = cv.Mat.zeros(256, 256, cv.MatType.CV_8UC3);
       final noFaceResult = await detector.detectFacesFromMat(noFaceMat);
@@ -209,7 +217,7 @@ void main() {
 
     test('should handle rapid error-success cycles', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final invalidBytes = Uint8List.fromList([1, 2, 3]);
 
@@ -229,7 +237,7 @@ void main() {
   group('Graceful Degradation', () {
     test('should return empty for tiny image instead of crashing', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final tinyMat = cv.Mat.zeros(1, 1, cv.MatType.CV_8UC3);
       final faces = await detector.detectFacesFromMat(tinyMat);
@@ -243,7 +251,7 @@ void main() {
 
     test('should handle various Mat types', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final matTypes = [cv.MatType.CV_8UC3, cv.MatType.CV_8UC4];
 
@@ -269,7 +277,7 @@ void main() {
       'should throw StateError when detectFaces called after dispose',
       () async {
         final detector = FaceDetector();
-        await detector.initialize();
+        await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
         await detector.dispose();
 
         expect(detector.isReady, false);
@@ -285,7 +293,7 @@ void main() {
       'should throw StateError when getFaceEmbedding called after dispose',
       () async {
         final detector = FaceDetector();
-        await detector.initialize();
+        await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
         final faces = await detector.detectFacesFromBytes(validImageBytes);
         expect(faces, isNotEmpty);
@@ -301,7 +309,7 @@ void main() {
 
     test('should handle multiple dispose calls without crashing', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       await detector.dispose();
       await detector.dispose();
@@ -312,7 +320,7 @@ void main() {
 
     test('should handle invalid image gracefully', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final invalidBytes = Uint8List.fromList([1, 2, 3, 4, 5]);
 
@@ -333,7 +341,7 @@ void main() {
   group('Embedding Error Handling', () {
     test('should handle embedding for faces from different images', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final faces = await detector.detectFacesFromBytes(validImageBytes);
       expect(faces, isNotEmpty);
@@ -349,7 +357,7 @@ void main() {
 
     test('should handle batch embeddings with some failures', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final data = await rootBundle.load(
         'assets/samples/group-shot-bounding-box-ex1.jpeg',
@@ -381,7 +389,7 @@ void main() {
 
       expect(detector.isReady, false);
 
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       expect(detector.isReady, true);
 
       final faces = await detector.detectFacesFromBytes(validImageBytes);
@@ -394,7 +402,7 @@ void main() {
   group('Cross-Component Error Isolation', () {
     test('face detection failure should not affect embedding', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final faces = await detector.detectFacesFromBytes(validImageBytes);
       expect(faces, isNotEmpty);
@@ -415,7 +423,7 @@ void main() {
 
     test('mesh detection failure should not affect face detection', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final fastFaces = await detector.detectFacesFromBytes(
         validImageBytes,
@@ -438,7 +446,7 @@ void main() {
   group('Resource Cleanup', () {
     test('should clean up after processing many images', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       for (int i = 0; i < 20; i++) {
         final mat = cv.Mat.zeros(256, 256, cv.MatType.CV_8UC3);
@@ -457,7 +465,9 @@ void main() {
       () async {
         for (int i = 0; i < 3; i++) {
           final detector = FaceDetector();
-          await detector.initialize();
+          await detector.initialize(
+            loadModelBytes: FaceModelAssetLoader().call,
+          );
 
           final faces = await detector.detectFacesFromBytes(validImageBytes);
           expect(faces, isNotEmpty, reason: 'Cycle $i failed');

@@ -37,6 +37,19 @@ jobs:
 
       # Same constraint as integration.yml: the macOS test runner needs one
       # file per invocation with the app process killed in between.
+      # The package no longer ships its models: bundle every one of them in
+      # the example app (mode A). The cache key follows the models release.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_release.dart') }}
+
+      - name: Download example models
+        working-directory: example
+        shell: bash
+        run: dart run face_detection_tflite:download_models --all
+
       - name: Run benchmark and diagnostic tests
         working-directory: example
         run: |

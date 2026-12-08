@@ -22,21 +22,16 @@ import '../shared/face_types.dart';
 import '../shared/face_gates.dart';
 import '../shared/face_tracker.dart';
 import '../shared/face_model_config.dart';
-import '../shared/model_bytes_loader.dart';
+import '../model_loading/face_detection_tflite_model_downloader.dart'
+    show FaceModelDownloader, resolveModelBytesLoader;
 import '../shared/blendshape_input.dart';
 // Prefixed: `FaceDetector.eyeRoisFromMesh` is a method with the same name as
 // the shared top-level function it delegates to.
 import '../shared/face_geometry.dart' as geom;
 
 export '../dart_registration.dart';
-export '../shared/model_bytes_loader.dart';
-export '../shared/release_model_loader.dart'
-    show
-        ReleaseModelLoader,
-        ModelDownloadProgress,
-        ModelChecksumException,
-        kDefaultModelReleaseBaseUrl,
-        kModelSha256Sums;
+export '../model_loading/face_detection_tflite_model_downloader.dart'
+    show FaceModelAssetLoader, FaceModelDownloadException, FaceModelDownloader;
 
 // Single source of truth for all public types and constants.
 export '../shared/face_types.dart';

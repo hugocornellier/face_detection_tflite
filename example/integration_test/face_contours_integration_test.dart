@@ -100,7 +100,9 @@ void main() {
 
     setUpAll(() async {
       detector = fdt.FaceDetector();
-      await detector.initialize();
+      await detector.initialize(
+        loadModelBytes: fdt.FaceModelAssetLoader().call,
+      );
       final ByteData data = await rootBundle.load(
         'assets/samples/landmark-ex1.jpg',
       );
@@ -414,7 +416,9 @@ void main() {
 
     setUpAll(() async {
       detector = fdt.FaceDetector();
-      await detector.initialize();
+      await detector.initialize(
+        loadModelBytes: fdt.FaceModelAssetLoader().call,
+      );
     });
 
     tearDownAll(() => detector.dispose());

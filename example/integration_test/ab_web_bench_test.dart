@@ -132,7 +132,10 @@ void main() {
     // calls on this model have slightly different boxes from its steady
     // state; a cold threshold can therefore keep one face initially but two
     // throughout the measured loop.
-    final probe = await FaceDetector.create(liteRtAccelerator: 'wasm');
+    final probe = await FaceDetector.create(
+      liteRtAccelerator: 'wasm',
+      loadModelBytes: FaceModelAssetLoader().call,
+    );
     for (int i = 0; i < kWarmup; i++) {
       await probe.detectFacesFromBytes(
         groupBytes,
@@ -171,6 +174,7 @@ void main() {
     final gatedDet = await FaceDetector.create(
       minFaceSize: gateThreshold,
       liteRtAccelerator: 'wasm',
+      loadModelBytes: FaceModelAssetLoader().call,
     );
     for (final mode in FaceDetectionMode.values) {
       final faces = await gatedDet.detectFacesFromBytes(groupBytes, mode: mode);
@@ -192,6 +196,7 @@ void main() {
     final segDet = await FaceDetector.create(
       withSegmentation: true,
       liteRtAccelerator: 'wasm',
+      loadModelBytes: FaceModelAssetLoader().call,
     );
     {
       final res = await segDet.detectFacesWithSegmentation(groupBytes);
@@ -236,7 +241,10 @@ void main() {
     await gatedDet.dispose();
 
     {
-      final det = await FaceDetector.create(liteRtAccelerator: 'wasm');
+      final det = await FaceDetector.create(
+        liteRtAccelerator: 'wasm',
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       bench['w5_group_full'] = _stats(
         await _timeLoop(() async {
           await det.detectFacesFromBytes(

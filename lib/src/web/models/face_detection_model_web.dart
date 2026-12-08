@@ -12,8 +12,8 @@ import '../../shared/face_geometry.dart' show computeFaceAlignment;
 import '../../shared/face_model_config.dart';
 import '../../shared/face_types.dart';
 import '../detection_decode.dart';
-import '../../shared/model_bytes_loader.dart';
-import '../../shared/model_bytes_source.dart';
+import '../../model_loading/face_detection_tflite_model_downloader.dart'
+    show resolveModelBytesLoader;
 import 'web_model_runner.dart';
 
 /// Web BlazeFace runner. Runs on the LiteRT.js interpreter or a LiteRT Next
@@ -53,7 +53,7 @@ class FaceDetectionModelWeb {
   Future<void> initialize(
     FaceDetectionModel model, {
     WebRunnerConfig config = const WebRunnerConfig(),
-    ModelBytesLoader? loadModelBytes,
+    Future<Uint8List> Function(String modelFileName)? loadModelBytes,
   }) async {
     if (_initialized) await dispose();
 
@@ -63,9 +63,8 @@ class FaceDetectionModelWeb {
     _inH = opts.inputSizeHeight;
     _anchors = generateAnchors(opts);
 
-    final Uint8List bytes = await loadModelBytesOrAsset(
+    final Uint8List bytes = await resolveModelBytesLoader(loadModelBytes)(
       faceDetectionModelFile(model),
-      loadModelBytes,
     );
 
     final runner = await WebModelRunner.create(

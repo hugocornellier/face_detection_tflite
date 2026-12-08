@@ -31,7 +31,7 @@ void main() {
       return;
     }
     final FaceDetector detector = FaceDetector();
-    await detector.initialize();
+    await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
     addTearDown(detector.dispose);
 
     const String sample = String.fromEnvironment(

@@ -83,15 +83,24 @@ class FaceDetection {
   /// );
   /// ```
   ///
+  /// [loadModelBytes] loads a model file by its bare name, such as
+  /// `face_detection_back.tflite`. Null uses a shared [FaceModelDownloader]
+  /// that downloads from the models-v1 release on first use and caches
+  /// the files; pass `FaceModelAssetLoader().call` to load models the app
+  /// bundled with `dart run face_detection_tflite:download_models`.
+  ///
   /// Throws [StateError] if the model cannot be loaded or initialized.
   static Future<FaceDetection> create(
     FaceDetectionModel model, {
     InterpreterOptions? options,
     PerformanceConfig? performanceConfig,
+    Future<Uint8List> Function(String modelFileName)? loadModelBytes,
   }) => _createWithLoader(
     model: model,
-    load: (opts) => Interpreter.fromAsset(
-      'packages/face_detection_tflite/assets/models/${faceDetectionModelFile(model)}',
+    load: (opts) async => Interpreter.fromBuffer(
+      await resolveModelBytesLoader(loadModelBytes)(
+        faceDetectionModelFile(model),
+      ),
       options: opts,
     ),
     options: options,

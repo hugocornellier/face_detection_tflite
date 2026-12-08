@@ -5,14 +5,8 @@
 library;
 
 export '../dart_registration.dart';
-export '../shared/model_bytes_loader.dart';
-export '../shared/release_model_loader.dart'
-    show
-        ReleaseModelLoader,
-        ModelDownloadProgress,
-        ModelChecksumException,
-        kDefaultModelReleaseBaseUrl,
-        kModelSha256Sums;
+export '../model_loading/face_detection_tflite_model_downloader.dart'
+    show FaceModelAssetLoader, FaceModelDownloadException, FaceModelDownloader;
 export 'types.dart';
 export '../shared/blendshape_input.dart'
     show Blendshape, kBlendshapeNames, kBlendshapeCount;

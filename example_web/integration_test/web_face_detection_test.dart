@@ -42,7 +42,9 @@ void main() {
   }
 
   testWidgets('detects a face from bundled bytes in fast mode', (_) async {
-    final FaceDetector detector = await FaceDetector.create();
+    final FaceDetector detector = await FaceDetector.create(
+      loadModelBytes: FaceModelAssetLoader().call,
+    );
     try {
       final List<Face> faces = await detector.detectFacesFromBytes(
         await load(singleFace),
@@ -63,7 +65,9 @@ void main() {
   }, timeout: longTimeout);
 
   testWidgets('full mode produces a mesh and a presence score', (_) async {
-    final FaceDetector detector = await FaceDetector.create();
+    final FaceDetector detector = await FaceDetector.create(
+      loadModelBytes: FaceModelAssetLoader().call,
+    );
     try {
       final List<Face> faces = await detector.detectFacesFromBytes(
         await load(singleFace),
@@ -84,7 +88,9 @@ void main() {
   }, timeout: longTimeout);
 
   testWidgets('minScore gate filters detections on web', (_) async {
-    final FaceDetector ungated = await FaceDetector.create();
+    final FaceDetector ungated = await FaceDetector.create(
+      loadModelBytes: FaceModelAssetLoader().call,
+    );
     late final int baseline;
     try {
       baseline = (await ungated.detectFacesFromBytes(
@@ -98,7 +104,10 @@ void main() {
 
     // A gate above every plausible score must return nothing, and the gate
     // runs inside the web pipeline rather than as a caller-side filter.
-    final FaceDetector gated = await FaceDetector.create(minScore: 0.999999);
+    final FaceDetector gated = await FaceDetector.create(
+      minScore: 0.999999,
+      loadModelBytes: FaceModelAssetLoader().call,
+    );
     try {
       final List<Face> faces = await gated.detectFacesFromBytes(
         await load(groupShot),
@@ -115,6 +124,7 @@ void main() {
   ) async {
     final FaceDetector detector = await FaceDetector.create(
       enableTracking: true,
+      loadModelBytes: FaceModelAssetLoader().call,
     );
     try {
       final Uint8List bytes = await load(singleFace);
@@ -147,6 +157,7 @@ void main() {
     final FaceDetector detector = await FaceDetector.create(
       withSegmentation: true,
       enableTracking: true,
+      loadModelBytes: FaceModelAssetLoader().call,
     );
     try {
       final DetectionWithSegmentationResult result = await detector
@@ -168,7 +179,9 @@ void main() {
     _,
   ) async {
     final bool webGpu = await hasWebGpu();
-    final FaceDetector detector = await FaceDetector.create();
+    final FaceDetector detector = await FaceDetector.create(
+      loadModelBytes: FaceModelAssetLoader().call,
+    );
     try {
       final List<Face> faces = await detector.detectFacesFromBytes(
         await load(singleFace),

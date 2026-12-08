@@ -83,6 +83,19 @@ jobs:
       # The response-data cat runs on failure too: web drives report failure
       # details as an empty string, so the reportData the suite records is
       # the only diagnostic a failed run leaves behind.
+      # The package no longer ships its models: bundle every one of them in
+      # the example_web app (mode A). The cache key follows the models release.
+      - name: Cache example_web models
+        uses: actions/cache@v6
+        with:
+          path: example_web/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example_web-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_release.dart') }}
+
+      - name: Download example_web models
+        working-directory: example_web
+        shell: bash
+        run: dart run face_detection_tflite:download_models --all
+
       - name: Run web integration tests (chromedriver)
         working-directory: example_web
         run: |
@@ -90,6 +103,20 @@ jobs:
           flutter drive --profile \
             --driver=test_driver/integration_test.dart \
             --target=integration_test/web_face_detection_test.dart \
+            -d web-server --browser-name=chrome \
+            || { cat build/integration_response_data.json || true; exit 1; }
+          cat build/integration_response_data.json || true
+
+      # Model loading on the web: bundled assets (modes A and B), downloads
+      # from raw.githubusercontent.com into Cache Storage (C and D) and a
+      # custom loadModelBytes. chromedriver from the previous step still runs.
+      - name: Run web model-loading integration test (chromedriver)
+        working-directory: example_web
+        run: |
+          pgrep -f "chromedriver --port=4444" >/dev/null || { "$CHROMEWEBDRIVER/chromedriver" --port=4444 & sleep 2; }
+          flutter drive --profile \
+            --driver=test_driver/integration_test.dart \
+            --target=integration_test/model_loading_integration_test.dart \
             -d web-server --browser-name=chrome \
             || { cat build/integration_response_data.json || true; exit 1; }
           cat build/integration_response_data.json || true
@@ -119,6 +146,19 @@ jobs:
       # at a time with a process kill between runs. Running them together
       # causes "Failed to foreground app" / "Error waiting for a debug
       # connection" errors.
+      # The package no longer ships its models: bundle every one of them in
+      # the example app (mode A). The cache key follows the models release.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_release.dart') }}
+
+      - name: Download example models
+        working-directory: example
+        shell: bash
+        run: dart run face_detection_tflite:download_models --all
+
       - name: Run integration tests (sequential, one file at a time)
         working-directory: example
         run: |
@@ -127,6 +167,7 @@ jobs:
             opencv_helpers_test.dart
             performance_config_test.dart
             face_detection_integration_test.dart
+            model_loading_integration_test.dart
             face_tracking_integration_test.dart
             blendshapes_integration_test.dart
             face_contours_integration_test.dart
@@ -235,6 +276,19 @@ jobs:
         run: flutter pub get
         working-directory: example
 
+      # The package no longer ships its models: bundle every one of them in
+      # the example app (mode A). The cache key follows the models release.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_release.dart') }}
+
+      - name: Download example models
+        working-directory: example
+        shell: bash
+        run: dart run face_detection_tflite:download_models --all
+
       - name: Boot iOS simulator
         run: |
           UDID=$(xcrun simctl list devices available --json | python3 -c "
@@ -253,15 +307,16 @@ jobs:
         working-directory: example
         run: |
           set +e
+          for f in face_detection_integration_test.dart model_loading_integration_test.dart; do
           attempt_timeout=2400
           max=5
           poll=5
           ok=0
           for attempt in $(seq 1 "$max"); do
-            log="$RUNNER_TEMP/ios-attempt-$attempt.log"
+            log="$RUNNER_TEMP/ios-$f-attempt-$attempt.log"
             rm -f "$log"
-            echo "::group::iOS integration tests (attempt $attempt/$max)"
-            flutter test integration_test/face_detection_integration_test.dart \
+            echo "::group::iOS $f (attempt $attempt/$max)"
+            flutter test "integration_test/$f" \
               -d "$SIMULATOR_UDID" --timeout 600s > "$log" 2>&1 &
             pid=$!
             verdict=""
@@ -289,7 +344,8 @@ jobs:
               xcrun simctl bootstatus "$SIMULATOR_UDID" -b
             fi
           done
-          if [ "$ok" -ne 1 ]; then echo "::error::iOS integration tests failed after $max attempts"; exit 1; fi
+          if [ "$ok" -ne 1 ]; then echo "::error::iOS $f failed after $max attempts"; exit 1; fi
+          done
 
   integration-android:
     name: Integration Android (${{ matrix.flutter-channel }})
@@ -337,6 +393,19 @@ jobs:
         run: flutter pub get
         working-directory: example
 
+      # The package no longer ships its models: bundle every one of them in
+      # the example app (mode A). The cache key follows the models release.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_release.dart') }}
+
+      - name: Download example models
+        working-directory: example
+        shell: bash
+        run: dart run face_detection_tflite:download_models --all
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -361,6 +430,7 @@ jobs:
             opencv_helpers_test.dart
             performance_config_test.dart
             face_detection_integration_test.dart
+            model_loading_integration_test.dart
             blendshapes_integration_test.dart
             face_contours_integration_test.dart
             gates_integration_test.dart
@@ -517,6 +587,19 @@ jobs:
           key: opencv-native-linux-dartcv4-${{ steps.dartcv4.outputs.version }}-${{ hashFiles('example/pubspec.yaml') }}
           restore-keys: opencv-native-linux-dartcv4-${{ steps.dartcv4.outputs.version }}-
 
+      # The package no longer ships its models: bundle every one of them in
+      # the example app (mode A). The cache key follows the models release.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_release.dart') }}
+
+      - name: Download example models
+        working-directory: example
+        shell: bash
+        run: dart run face_detection_tflite:download_models --all
+
       - name: Start Xvfb
         run: |
           /usr/bin/Xvfb :99 -screen 0 1280x1024x24 -ac +extension GLX +render -noreset &
@@ -535,6 +618,7 @@ jobs:
             opencv_helpers_test.dart
             performance_config_test.dart
             face_detection_integration_test.dart
+            model_loading_integration_test.dart
             blendshapes_integration_test.dart
             face_contours_integration_test.dart
             gates_integration_test.dart
@@ -628,6 +712,19 @@ jobs:
 
       # Windows has the same "Error waiting for a debug connection" bug as
       # macOS when running multiple test files together. Run sequentially.
+      # The package no longer ships its models: bundle every one of them in
+      # the example app (mode A). The cache key follows the models release.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_release.dart') }}
+
+      - name: Download example models
+        working-directory: example
+        shell: bash
+        run: dart run face_detection_tflite:download_models --all
+
       - name: Run integration tests (sequential, one file at a time)
         working-directory: example
         shell: bash
@@ -637,6 +734,7 @@ jobs:
             opencv_helpers_test.dart
             performance_config_test.dart
             face_detection_integration_test.dart
+            model_loading_integration_test.dart
             blendshapes_integration_test.dart
             face_contours_integration_test.dart
             gates_integration_test.dart

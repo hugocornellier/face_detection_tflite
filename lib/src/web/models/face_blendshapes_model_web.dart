@@ -4,8 +4,8 @@ import 'dart:typed_data';
 
 import '../../shared/blendshape_input.dart'
     show kBlendshapeInputFloats, kBlendshapeCount;
-import '../../shared/model_bytes_loader.dart';
-import '../../shared/model_bytes_source.dart';
+import '../../model_loading/face_detection_tflite_model_downloader.dart'
+    show resolveModelBytesLoader;
 import 'web_model_runner.dart';
 
 /// Face blendshapes runner for web. Consumes a packed `[1, 146, 2]` landmark
@@ -30,12 +30,11 @@ class FaceBlendshapesModelWeb {
 
   Future<void> initialize({
     WebRunnerConfig config = const WebRunnerConfig(),
-    ModelBytesLoader? loadModelBytes,
+    Future<Uint8List> Function(String modelFileName)? loadModelBytes,
   }) async {
     if (_initialized) await dispose();
-    final Uint8List bytes = await loadModelBytesOrAsset(
+    final Uint8List bytes = await resolveModelBytesLoader(loadModelBytes)(
       'face_blendshapes.tflite',
-      loadModelBytes,
     );
     // Always WASM (see class doc): pin the backend but keep the chosen engine.
     final runner = await WebModelRunner.create(

@@ -34,7 +34,7 @@ void main() {
       'baseline detects multiple faces and widthFraction stays in [0,1]',
       () async {
         final detector = FaceDetector();
-        await detector.initialize();
+        await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
         final faces = await detector.detectFacesFromBytes(
           await loadBytes(groupShot),
           mode: mode,
@@ -59,7 +59,7 @@ void main() {
 
         // Ungated baseline.
         final baseDet = FaceDetector();
-        await baseDet.initialize();
+        await baseDet.initialize(loadModelBytes: FaceModelAssetLoader().call);
         final baseline = await baseDet.detectFacesFromBytes(bytes, mode: mode);
         await baseDet.dispose();
 
@@ -78,7 +78,10 @@ void main() {
 
         // Gated detector with the same image.
         final gatedDet = FaceDetector();
-        await gatedDet.initialize(minFaceSize: threshold);
+        await gatedDet.initialize(
+          minFaceSize: threshold,
+          loadModelBytes: FaceModelAssetLoader().call,
+        );
         final gated = await gatedDet.detectFacesFromBytes(bytes, mode: mode);
         await gatedDet.dispose();
 
@@ -98,7 +101,7 @@ void main() {
       final bytes = await loadBytes(groupShot);
 
       final baseDet = FaceDetector();
-      await baseDet.initialize();
+      await baseDet.initialize(loadModelBytes: FaceModelAssetLoader().call);
       final baseline = await baseDet.detectFacesFromBytes(bytes, mode: mode);
       await baseDet.dispose();
 
@@ -114,7 +117,10 @@ void main() {
           .length;
 
       final gatedDet = FaceDetector();
-      await gatedDet.initialize(minScore: threshold);
+      await gatedDet.initialize(
+        minScore: threshold,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final gated = await gatedDet.detectFacesFromBytes(bytes, mode: mode);
       await gatedDet.dispose();
 
@@ -130,12 +136,16 @@ void main() {
         final bytes = await loadBytes(groupShot);
 
         final baseDet = FaceDetector();
-        await baseDet.initialize();
+        await baseDet.initialize(loadModelBytes: FaceModelAssetLoader().call);
         final baseline = await baseDet.detectFacesFromBytes(bytes, mode: mode);
         await baseDet.dispose();
 
         final zeroDet = FaceDetector();
-        await zeroDet.initialize(minScore: 0.0, minFaceSize: 0.0);
+        await zeroDet.initialize(
+          minScore: 0.0,
+          minFaceSize: 0.0,
+          loadModelBytes: FaceModelAssetLoader().call,
+        );
         final zero = await zeroDet.detectFacesFromBytes(bytes, mode: mode);
         await zeroDet.dispose();
         expect(
@@ -147,7 +157,10 @@ void main() {
         // A face cannot be wider than the image, so minFaceSize just above 1.0 is
         // impossible to satisfy; 1.0 itself is only met by a full-width face.
         final strictDet = FaceDetector();
-        await strictDet.initialize(minScore: 1.0);
+        await strictDet.initialize(
+          minScore: 1.0,
+          loadModelBytes: FaceModelAssetLoader().call,
+        );
         final strict = await strictDet.detectFacesFromBytes(bytes, mode: mode);
         await strictDet.dispose();
         expect(
@@ -179,7 +192,7 @@ void main() {
   group('Face-presence gate (minFacePresenceConfidence)', () {
     test('defaults to 0.5, matching MediaPipe', () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       final double actual = detector.minFacePresenceConfidence;
       await detector.dispose();
 
@@ -199,7 +212,10 @@ void main() {
 
         // Ungated baseline: gate off, mesh computed.
         final baseDet = FaceDetector();
-        await baseDet.initialize(minFacePresenceConfidence: 0.0);
+        await baseDet.initialize(
+          minFacePresenceConfidence: 0.0,
+          loadModelBytes: FaceModelAssetLoader().call,
+        );
         final baseline = await baseDet.detectFacesFromBytes(
           bytes,
           mode: meshMode,
@@ -235,7 +251,10 @@ void main() {
               .length;
 
           final gatedDet = FaceDetector();
-          await gatedDet.initialize(minFacePresenceConfidence: threshold);
+          await gatedDet.initialize(
+            minFacePresenceConfidence: threshold,
+            loadModelBytes: FaceModelAssetLoader().call,
+          );
           final gated = await gatedDet.detectFacesFromBytes(
             bytes,
             mode: meshMode,
@@ -275,7 +294,10 @@ void main() {
       final bytes = await loadBytes(groupShot);
 
       final baseDet = FaceDetector();
-      await baseDet.initialize(minFacePresenceConfidence: 0.0);
+      await baseDet.initialize(
+        minFacePresenceConfidence: 0.0,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final baseline = await baseDet.detectFacesFromBytes(bytes, mode: mode);
       await baseDet.dispose();
 
@@ -287,7 +309,10 @@ void main() {
       // A null presence score means "cannot evaluate", never "reject", so even
       // an impossible threshold must leave fast-mode results untouched.
       final strictDet = FaceDetector();
-      await strictDet.initialize(minFacePresenceConfidence: 1.0);
+      await strictDet.initialize(
+        minFacePresenceConfidence: 1.0,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final strict = await strictDet.detectFacesFromBytes(bytes, mode: mode);
       await strictDet.dispose();
 
@@ -300,7 +325,9 @@ void main() {
 
     test('a genuine face clears the default gate', () async {
       final detector = FaceDetector();
-      await detector.initialize(); // default 0.5
+      await detector.initialize(
+        loadModelBytes: FaceModelAssetLoader().call,
+      ); // default 0.5
       final faces = await detector.detectFacesFromBytes(
         await loadBytes(singleFace),
         mode: meshMode,
@@ -321,7 +348,10 @@ void main() {
       for (final double bad in <double>[-0.1, 1.1, double.nan]) {
         final detector = FaceDetector();
         await expectLater(
-          detector.initialize(minFacePresenceConfidence: bad),
+          detector.initialize(
+            minFacePresenceConfidence: bad,
+            loadModelBytes: FaceModelAssetLoader().call,
+          ),
           throwsArgumentError,
           reason: 'threshold $bad is outside [0.0, 1.0] and must fail fast',
         );

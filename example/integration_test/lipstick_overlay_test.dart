@@ -25,7 +25,7 @@ void main() {
 
     setUpAll(() async {
       detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       final ByteData data = await rootBundle.load(
         'assets/samples/landmark-ex1.jpg',
       );

@@ -49,7 +49,7 @@ void main() {
     final mat = cv.imdecode(jpegBytes, cv.IMREAD_COLOR);
 
     Future<Uint8List> loadModel(String file) async => (await rootBundle.load(
-      'packages/face_detection_tflite/assets/models/$file',
+      'assets/face_detection_tflite/models/$file',
     )).buffer.asUint8List();
 
     final detection = await FaceDetection.createCompiledFromBuffer(

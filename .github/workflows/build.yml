@@ -120,6 +120,19 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('example/android/**/*.gradle*', 'android/**/*.gradle*') }}
           restore-keys: gradle-${{ runner.os }}-
 
+      # The package no longer ships its models: bundle every one of them in
+      # the example app (mode A). The cache key follows the models release.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_release.dart') }}
+
+      - name: Download example models
+        working-directory: example
+        shell: bash
+        run: dart run face_detection_tflite:download_models --all
+
       - name: Build APK (debug)
         working-directory: example
         # Retry to ride out the flaky Android NDK side-by-side download
@@ -160,6 +173,19 @@ jobs:
           key: pods-ios-${{ hashFiles('example/ios/Podfile.lock') }}
           restore-keys: pods-ios-
 
+      # The package no longer ships its models: bundle every one of them in
+      # the example app (mode A). The cache key follows the models release.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_release.dart') }}
+
+      - name: Download example models
+        working-directory: example
+        shell: bash
+        run: dart run face_detection_tflite:download_models --all
+
       - name: Build iOS (no codesign)
         run: flutter build ios --debug --no-codesign
         working-directory: example
@@ -178,6 +204,19 @@ jobs:
         with:
           channel: ${{ matrix.flutter-channel }}
           cache: true
+
+      # The package no longer ships its models: bundle every one of them in
+      # the example app (mode A). The cache key follows the models release.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_release.dart') }}
+
+      - name: Download example models
+        working-directory: example
+        shell: bash
+        run: dart run face_detection_tflite:download_models --all
 
       - name: Build macOS
         run: flutter build macos --debug
@@ -226,6 +265,19 @@ jobs:
           key: opencv-native-linux-dartcv4-${{ steps.dartcv4.outputs.version }}-${{ hashFiles('example/pubspec.yaml') }}
           restore-keys: opencv-native-linux-dartcv4-${{ steps.dartcv4.outputs.version }}-
 
+      # The package no longer ships its models: bundle every one of them in
+      # the example app (mode A). The cache key follows the models release.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_release.dart') }}
+
+      - name: Download example models
+        working-directory: example
+        shell: bash
+        run: dart run face_detection_tflite:download_models --all
+
       - name: Build Linux
         run: flutter build linux --debug
         working-directory: example
@@ -267,6 +319,19 @@ jobs:
           path: example/.dart_tool/hooks_runner/shared
           key: opencv-native-windows-dartcv4-${{ steps.dartcv4.outputs.version }}-${{ hashFiles('example/pubspec.yaml') }}
           restore-keys: opencv-native-windows-dartcv4-${{ steps.dartcv4.outputs.version }}-
+
+      # The package no longer ships its models: bundle every one of them in
+      # the example app (mode A). The cache key follows the models release.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_release.dart') }}
+
+      - name: Download example models
+        working-directory: example
+        shell: bash
+        run: dart run face_detection_tflite:download_models --all
 
       - name: Build Windows
         run: flutter build windows --debug

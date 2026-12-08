@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
 
 import 'engine_settings.dart';
+import 'model_loader.dart';
 import 'segmentation_rendering.dart';
 
 /// View types registered once per platform-view, mapped to the canvas that
@@ -182,6 +183,7 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
         precision: engine.precision,
         withSegmentation: showSegmentation,
         segmentationConfig: SegmentationConfig(model: segmentationModel),
+        loadModelBytes: loadFaceModel,
       );
       if (!mounted) {
         await detector?.dispose();

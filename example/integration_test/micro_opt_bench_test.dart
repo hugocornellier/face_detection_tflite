@@ -40,6 +40,7 @@ void main() {
   test('microbench: FaceLandmark.call 1000 iterations', () async {
     final landmark = await FaceLandmark.create(
       performanceConfig: PerformanceConfig.xnnpack(),
+      loadModelBytes: FaceModelAssetLoader().call,
     );
     final mat = cv.Mat.zeros(192, 192, cv.MatType.CV_8UC3);
     try {
@@ -72,6 +73,7 @@ void main() {
   test('microbench: IrisLandmark.call 1000 iterations', () async {
     final iris = await IrisLandmark.create(
       performanceConfig: PerformanceConfig.xnnpack(),
+      loadModelBytes: FaceModelAssetLoader().call,
     );
     final mat = cv.Mat.zeros(64, 64, cv.MatType.CV_8UC3);
     try {
@@ -105,6 +107,7 @@ void main() {
     final detection = await FaceDetection.create(
       FaceDetectionModel.backCamera,
       performanceConfig: PerformanceConfig.xnnpack(),
+      loadModelBytes: FaceModelAssetLoader().call,
     );
     final mat = cv.Mat.zeros(256, 256, cv.MatType.CV_8UC3);
     try {
@@ -137,7 +140,10 @@ void main() {
 
   test('microbench: FaceDetector.detectFacesFromMat 300 iterations', () async {
     final detector = FaceDetector();
-    await detector.initialize(performanceConfig: PerformanceConfig.xnnpack());
+    await detector.initialize(
+      performanceConfig: PerformanceConfig.xnnpack(),
+      loadModelBytes: FaceModelAssetLoader().call,
+    );
     // Real face image so mesh + iris paths are exercised (to hit the big
     // isolate-serialization change: mesh points packed as Float32List).
     final ByteData data = await rootBundle.load(

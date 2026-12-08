@@ -12,7 +12,7 @@ void main() {
     'Embedding demo: score same-person and different-person pairs',
     () async {
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       Future<double> scorePair(String a, String b) async {
         final ByteData da = await rootBundle.load(a);

@@ -15,7 +15,7 @@ void main() {
 
     print('\nInitializing FaceDetector...');
     final detector = FaceDetector();
-    await detector.initialize();
+    await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
     print('Ready!\n');
 
     final ByteData data1 = await rootBundle.load(

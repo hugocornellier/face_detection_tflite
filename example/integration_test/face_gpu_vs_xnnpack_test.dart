@@ -38,7 +38,10 @@ double _std(List<int> us) {
 
 Future<Map<String, List<int>>> _run(PerformanceConfig config) async {
   final detector = FaceDetector();
-  await detector.initialize(performanceConfig: config);
+  await detector.initialize(
+    performanceConfig: config,
+    loadModelBytes: FaceModelAssetLoader().call,
+  );
   final out = <String, List<int>>{};
   for (final path in sampleImages) {
     final bytes = (await rootBundle.load(path)).buffer.asUint8List();

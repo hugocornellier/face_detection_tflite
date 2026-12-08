@@ -27,7 +27,7 @@ void main() {
   Future<bool> checkModels() async {
     try {
       await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/selfie_segmenter.tflite',
+        'assets/face_detection_tflite/models/selfie_segmenter.tflite',
       );
       return true;
     } catch (_) {
@@ -53,7 +53,7 @@ void main() {
 
       print('\n--- Testing FaceDetector.getSegmentationMask ---');
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       await detector.initializeSegmentation();
 
       final mat = cv.imdecode(imageBytes, cv.IMREAD_COLOR);
@@ -80,7 +80,7 @@ void main() {
 
       print('\n--- Testing consistency: Mat vs bytes ---');
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       await detector.initializeSegmentation();
 
       final maskFromBytes = await detector.getSegmentationMask(imageBytes);
@@ -103,7 +103,7 @@ void main() {
     test('throws StateError before initializeSegmentation', () async {
       print('\n--- Testing StateError without segmentation ---');
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final mat = cv.imdecode(imageBytes, cv.IMREAD_COLOR);
       try {
@@ -129,7 +129,10 @@ void main() {
     setUpAll(() async {
       if (modelsAvailable) {
         detector = FaceDetector();
-        await detector.initialize(withSegmentation: true);
+        await detector.initialize(
+          withSegmentation: true,
+          loadModelBytes: FaceModelAssetLoader().call,
+        );
       }
     });
 
@@ -208,7 +211,10 @@ void main() {
     test('throws StateError when spawned without segmentation', () async {
       print('\n--- Testing Isolate.getSegmentationMask StateError ---');
       final noSegDetector = FaceDetector();
-      await noSegDetector.initialize(withSegmentation: false);
+      await noSegDetector.initialize(
+        withSegmentation: false,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final mat = cv.imdecode(imageBytes, cv.IMREAD_COLOR);
       try {
@@ -234,7 +240,10 @@ void main() {
     setUpAll(() async {
       if (modelsAvailable) {
         detector = FaceDetector();
-        await detector.initialize(withSegmentation: true);
+        await detector.initialize(
+          withSegmentation: true,
+          loadModelBytes: FaceModelAssetLoader().call,
+        );
       }
     });
 
@@ -348,7 +357,10 @@ void main() {
     test('throws StateError when spawned without segmentation', () async {
       print('\n--- Testing detectFacesWithSegmentation StateError ---');
       final noSegDetector = FaceDetector();
-      await noSegDetector.initialize(withSegmentation: false);
+      await noSegDetector.initialize(
+        withSegmentation: false,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       try {
         await noSegDetector.detectFacesWithSegmentation(imageBytes);
@@ -371,7 +383,10 @@ void main() {
     setUpAll(() async {
       if (modelsAvailable) {
         detector = FaceDetector();
-        await detector.initialize(withSegmentation: true);
+        await detector.initialize(
+          withSegmentation: true,
+          loadModelBytes: FaceModelAssetLoader().call,
+        );
       }
     });
 
@@ -441,7 +456,10 @@ void main() {
     test('throws StateError when spawned without segmentation', () async {
       print('\n--- Testing detectFacesWithSegmentation StateError ---');
       final noSegDetector = FaceDetector();
-      await noSegDetector.initialize(withSegmentation: false);
+      await noSegDetector.initialize(
+        withSegmentation: false,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final mat = cv.imdecode(imageBytes, cv.IMREAD_COLOR);
       try {
@@ -470,7 +488,7 @@ void main() {
 
       print('\n--- Testing SegmentationWorker.segmentMat ---');
       final worker = SegmentationWorker();
-      await worker.initialize();
+      await worker.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final mat = cv.imdecode(imageBytes, cv.IMREAD_COLOR);
       final mask = await worker.segmentMat(mat);
@@ -496,7 +514,7 @@ void main() {
 
       print('\n--- Testing SegmentationWorker: Mat vs bytes ---');
       final worker = SegmentationWorker();
-      await worker.initialize();
+      await worker.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final maskFromBytes = await worker.segment(imageBytes);
 
@@ -523,7 +541,7 @@ void main() {
 
       print('\n--- Testing SegmentationWorker.segmentMat empty Mat ---');
       final worker = SegmentationWorker();
-      await worker.initialize();
+      await worker.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final emptyMat = cv.Mat.empty();
       try {

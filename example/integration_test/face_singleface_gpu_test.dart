@@ -35,7 +35,10 @@ double _std(List<int> us) {
 
 Future<(List<int>, int)> _run(PerformanceConfig cfg, Uint8List bytes) async {
   final d = FaceDetector();
-  await d.initialize(performanceConfig: cfg);
+  await d.initialize(
+    performanceConfig: cfg,
+    loadModelBytes: FaceModelAssetLoader().call,
+  );
   int faces = 0;
   for (int i = 0; i < warmup; i++) {
     final r = await d.detectFacesFromBytes(bytes, mode: FaceDetectionMode.full);

@@ -13,7 +13,7 @@ import 'package:flutter_litert/flutter_litert.dart';
 Future<bool> _areModelsAvailable() async {
   try {
     await rootBundle.load(
-      'packages/face_detection_tflite/assets/models/selfie_segmenter.tflite',
+      'assets/face_detection_tflite/models/selfie_segmenter.tflite',
     );
     return true;
   } catch (_) {
@@ -25,7 +25,7 @@ Future<bool> _areModelsAvailable() async {
 Future<bool> _isMulticlassModelAvailable() async {
   try {
     await rootBundle.load(
-      'packages/face_detection_tflite/assets/models/selfie_multiclass.tflite',
+      'assets/face_detection_tflite/models/selfie_multiclass.tflite',
     );
     return true;
   } catch (_) {
@@ -92,13 +92,13 @@ void main() {
 
     final modelPaths = {
       'face_detection_back':
-          'packages/face_detection_tflite/assets/models/face_detection_back.tflite',
+          'assets/face_detection_tflite/models/face_detection_back.tflite',
       'selfie_segmenter (default)':
-          'packages/face_detection_tflite/assets/models/selfie_segmenter.tflite',
+          'assets/face_detection_tflite/models/selfie_segmenter.tflite',
       'selfie_segmenter_landscape':
-          'packages/face_detection_tflite/assets/models/selfie_segmenter_landscape.tflite',
+          'assets/face_detection_tflite/models/selfie_segmenter_landscape.tflite',
       'selfie_multiclass':
-          'packages/face_detection_tflite/assets/models/selfie_multiclass.tflite',
+          'assets/face_detection_tflite/models/selfie_multiclass.tflite',
     };
 
     for (final entry in modelPaths.entries) {
@@ -128,7 +128,9 @@ void main() {
       }
 
       print('\n--- Testing SelfieSegmentation.create() default config ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       expect(segmenter.inputWidth, 256);
       expect(segmenter.inputHeight, 256);
@@ -152,6 +154,7 @@ void main() {
       print('\n--- Testing SelfieSegmentation.create() with safe config ---');
       final segmenter = await SelfieSegmentation.create(
         config: SegmentationConfig.safe,
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       expect(
@@ -173,6 +176,7 @@ void main() {
       );
       final segmenter = await SelfieSegmentation.create(
         config: SegmentationConfig.performance,
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       expect(segmenter.inputWidth, 256);
@@ -193,7 +197,10 @@ void main() {
         validateModel: true,
       );
 
-      final segmenter = await SelfieSegmentation.create(config: config);
+      final segmenter = await SelfieSegmentation.create(
+        config: config,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       expect(segmenter.inputWidth, 256);
       segmenter.dispose();
       print('Test passed');
@@ -209,6 +216,7 @@ void main() {
       for (int i = 0; i < 20; i++) {
         final segmenter = await SelfieSegmentation.create(
           config: SegmentationConfig.safe,
+          loadModelBytes: FaceModelAssetLoader().call,
         );
         segmenter.dispose();
         if (i % 5 == 4) print('Completed ${i + 1} cycles');
@@ -223,7 +231,9 @@ void main() {
       }
 
       print('\n--- Testing dispose() idempotence ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       // Should not throw
       segmenter.dispose();
@@ -267,7 +277,9 @@ void main() {
       }
 
       print('\n--- Testing inference with PNG image ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final imageBytes = _createTestImage(256, 256);
 
       final mask = await segmenter.callFromBytes(imageBytes);
@@ -289,7 +301,9 @@ void main() {
       }
 
       print('\n--- Testing inference with sample image ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       try {
         final ByteData data = await rootBundle.load(
@@ -325,7 +339,9 @@ void main() {
       }
 
       print('\n--- Testing call() with constructed Mat ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final bgrData = Uint8List(300 * 200 * 3);
       for (int i = 0; i < bgrData.length; i += 3) {
@@ -355,7 +371,9 @@ void main() {
       }
 
       print('\n--- Testing call() ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       // Create a BGR Mat (OpenCV default)
       final bgrData = Uint8List(256 * 256 * 3);
@@ -383,7 +401,9 @@ void main() {
       }
 
       print('\n--- Testing JPEG format ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final mat = cv.Mat.create(rows: 200, cols: 200, type: cv.MatType.CV_8UC3);
       mat.setTo(cv.Scalar(100, 100, 100, 255));
@@ -404,7 +424,9 @@ void main() {
       }
 
       print('\n--- Testing sequential inference consistency ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final imageBytes = _createTestImage(256, 256, r: 200, g: 150, b: 100);
 
       final mask1 = await segmenter.callFromBytes(imageBytes);
@@ -444,7 +466,9 @@ void main() {
       }
 
       print('\n--- Testing minimum size rejection (10x10) ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final smallImage = _createTestImage(10, 10);
 
       try {
@@ -466,7 +490,9 @@ void main() {
       }
 
       print('\n--- Testing minimum size acceptance (16x16) ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final minImage = _createTestImage(16, 16);
 
       final mask = await segmenter.callFromBytes(minImage);
@@ -484,7 +510,9 @@ void main() {
       }
 
       print('\n--- Testing large image (1920x1080) ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       // Create a smaller test image due to memory constraints in test
       final largeImage = _createTestImage(1920, 1080);
@@ -508,7 +536,9 @@ void main() {
       }
 
       print('\n--- Testing extreme aspect ratio (500x50) ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final wideImage = _createTestImage(500, 50);
       final mask = await segmenter.callFromBytes(wideImage);
@@ -529,7 +559,9 @@ void main() {
       }
 
       print('\n--- Testing tall aspect ratio (50x500) ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final tallImage = _createTestImage(50, 500);
       final mask = await segmenter.callFromBytes(tallImage);
@@ -553,7 +585,9 @@ void main() {
       }
 
       print('\n--- Testing grayscale image ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final grayImage = _createGrayscaleImage(256, 256);
 
       final mask = await segmenter.callFromBytes(grayImage);
@@ -570,7 +604,9 @@ void main() {
       }
 
       print('\n--- Testing RGBA image ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final mat = cv.Mat.create(rows: 200, cols: 200, type: cv.MatType.CV_8UC4);
       mat.setTo(cv.Scalar(200, 150, 100, 128)); // BGRA: Semi-transparent
@@ -591,7 +627,9 @@ void main() {
       }
 
       print('\n--- Testing corrupted image rejection ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final corrupted = Uint8List.fromList([
         0xFF,
         0xD8,
@@ -618,7 +656,9 @@ void main() {
       }
 
       print('\n--- Testing empty bytes rejection ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       try {
         await segmenter.callFromBytes(Uint8List(0));
@@ -644,7 +684,9 @@ void main() {
       }
 
       print('\n--- Testing toBinary() ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final imageBytes = _createTestImage(256, 256);
 
       final mask = await segmenter.callFromBytes(imageBytes);
@@ -670,7 +712,9 @@ void main() {
       }
 
       print('\n--- Testing toUint8() ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final imageBytes = _createTestImage(256, 256);
 
       final mask = await segmenter.callFromBytes(imageBytes);
@@ -692,7 +736,9 @@ void main() {
       }
 
       print('\n--- Testing toRgba() with custom colors ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final imageBytes = _createTestImage(64, 64);
 
       final mask = await segmenter.callFromBytes(imageBytes);
@@ -718,7 +764,9 @@ void main() {
       }
 
       print('\n--- Testing toRgba() soft blend ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final imageBytes = _createTestImage(64, 64);
 
       final mask = await segmenter.callFromBytes(imageBytes);
@@ -741,7 +789,9 @@ void main() {
       }
 
       print('\n--- Testing at() method ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final imageBytes = _createTestImage(256, 256);
 
       final mask = await segmenter.callFromBytes(imageBytes);
@@ -768,7 +818,9 @@ void main() {
       }
 
       print('\n--- Testing toMap()/fromMap() round-trip ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final imageBytes = _createTestImage(64, 64);
 
       final mask = await segmenter.callFromBytes(imageBytes);
@@ -797,7 +849,9 @@ void main() {
       }
 
       print('\n--- Testing mask value range ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final imageBytes = _createTestImage(256, 256);
 
       final mask = await segmenter.callFromBytes(imageBytes);
@@ -823,7 +877,9 @@ void main() {
       }
 
       print('\n--- Testing deterministic output ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final imageBytes = _createTestImage(128, 128);
 
       final mask1 = await segmenter.callFromBytes(imageBytes);
@@ -853,7 +909,9 @@ void main() {
       }
 
       print('\n--- Testing letterbox strategy ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final wideImage = _createTestImage(400, 200);
       final mask = await segmenter.callFromBytes(wideImage);
@@ -880,7 +938,7 @@ void main() {
 
       print('\n--- Testing FaceDetector segmentation integration ---');
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       expect(detector.isSegmentationReady, false);
 
@@ -900,7 +958,7 @@ void main() {
     test('getSegmentationMask() throws if not initialized', () async {
       print('\n--- Testing uninitialized segmentation error ---');
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       try {
         await detector.getSegmentationMask(Uint8List(0));
@@ -921,7 +979,7 @@ void main() {
 
       print('\n--- Testing idempotent initializeSegmentation ---');
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       await detector.initializeSegmentation();
       await detector.initializeSegmentation(); // Should not throw
@@ -943,7 +1001,10 @@ void main() {
     setUpAll(() async {
       if (modelsAvailable) {
         detector = FaceDetector();
-        await detector.initialize(withSegmentation: true);
+        await detector.initialize(
+          withSegmentation: true,
+          loadModelBytes: FaceModelAssetLoader().call,
+        );
       }
     });
 
@@ -1027,7 +1088,10 @@ void main() {
     test('isolate segmentation throws if not enabled', () async {
       print('\n--- Testing isolate without segmentation ---');
       final noSegDetector = FaceDetector();
-      await noSegDetector.initialize(withSegmentation: false);
+      await noSegDetector.initialize(
+        withSegmentation: false,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       expect(noSegDetector.isSegmentationReady, false);
 
@@ -1054,7 +1118,9 @@ void main() {
       }
 
       print('\n--- Testing 10 rapid sequential calls ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final imageBytes = _createTestImage(128, 128);
 
       final sw = Stopwatch()..start();
@@ -1078,7 +1144,9 @@ void main() {
       }
 
       print('\n--- Testing memory stability (50 inferences) ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       for (int i = 0; i < 50; i++) {
         final imageBytes = _createTestImage(
@@ -1113,6 +1181,7 @@ void main() {
 
       final segmenter = await SelfieSegmentation.create(
         config: SegmentationConfig.safe,
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       // Safe config should not fail
@@ -1136,6 +1205,7 @@ void main() {
       // Safe (CPU)
       final safeSeg = await SelfieSegmentation.create(
         config: SegmentationConfig.safe,
+        loadModelBytes: FaceModelAssetLoader().call,
       );
       await safeSeg.callFromBytes(imageBytes); // Warmup
       final safeSw = Stopwatch()..start();
@@ -1149,6 +1219,7 @@ void main() {
       // Performance (auto delegate)
       final perfSeg = await SelfieSegmentation.create(
         config: SegmentationConfig.performance,
+        loadModelBytes: FaceModelAssetLoader().call,
       );
       await perfSeg.callFromBytes(imageBytes); // Warmup
       final perfSw = Stopwatch()..start();
@@ -1182,7 +1253,9 @@ void main() {
       }
 
       print('\n--- Testing SegmentationException info ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       try {
         await segmenter.callFromBytes(Uint8List.fromList([1, 2, 3])); // Invalid
@@ -1211,7 +1284,9 @@ void main() {
       }
 
       print('\n--- Testing use after dispose ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final imageBytes = _createTestImage(64, 64);
 
       // Should work before dispose
@@ -1240,7 +1315,9 @@ void main() {
       }
 
       print('\n--- Testing call after dispose ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       segmenter.dispose();
 
       final bgrData = Uint8List(64 * 64 * 3);
@@ -1264,7 +1341,9 @@ void main() {
       }
 
       print('\n--- Testing call after dispose ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       segmenter.dispose();
 
       final matData = Uint8List(64 * 64 * 3);
@@ -1294,7 +1373,9 @@ void main() {
       }
 
       print('\n--- Testing CV_8UC4 (BGRA) Mat ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final bgraData = Uint8List(64 * 64 * 4);
       for (int i = 0; i < bgraData.length; i += 4) {
@@ -1321,7 +1402,9 @@ void main() {
       }
 
       print('\n--- Testing empty Mat ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final emptyMat = cv.Mat.empty();
 
@@ -1352,7 +1435,7 @@ void main() {
 
       print('\n--- Testing concurrent lock mechanism ---');
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       await detector.initializeSegmentation();
 
       final imageBytes = _createTestImage(128, 128);
@@ -1387,7 +1470,9 @@ void main() {
       }
 
       print('\n--- Testing upsample with maxSize=0 ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final imageBytes = _createTestImage(512, 512);
 
       final mask = await segmenter.callFromBytes(imageBytes);
@@ -1413,7 +1498,9 @@ void main() {
       }
 
       print('\n--- Testing upsample with padding ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       // Wide image will have top/bottom padding
       final wideImage = _createTestImage(400, 100);
@@ -1556,7 +1643,9 @@ void main() {
       }
 
       print('\n--- Testing all sample images with segmentation ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       try {
         final samplePaths = [
@@ -1636,6 +1725,7 @@ void main() {
 
       final segmenter = await SelfieSegmentation.create(
         config: SegmentationConfig(model: SegmentationModel.multiclass),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
       try {
         expect(segmenter.outputChannels, 6);
@@ -1705,7 +1795,9 @@ void main() {
       }
 
       print('\n--- Testing mask utilities on real image ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       try {
         final ByteData data = await rootBundle.load(
@@ -1758,7 +1850,9 @@ void main() {
       }
 
       print('\n--- Testing general model (default) ---');
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       expect(segmenter.inputWidth, 256);
       expect(segmenter.inputHeight, 256);
@@ -1785,6 +1879,7 @@ void main() {
       print('\n--- Testing explicit general model selection ---');
       final segmenter = await SelfieSegmentation.create(
         config: SegmentationConfig(model: SegmentationModel.general),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       expect(segmenter.outputChannels, 1);
@@ -1806,6 +1901,7 @@ void main() {
       print('\n--- Testing landscape model ---');
       final segmenter = await SelfieSegmentation.create(
         config: SegmentationConfig(model: SegmentationModel.landscape),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       expect(segmenter.inputWidth, 256);
@@ -1834,6 +1930,7 @@ void main() {
       print('\n--- Testing multiclass model selection ---');
       final segmenter = await SelfieSegmentation.create(
         config: SegmentationConfig(model: SegmentationModel.multiclass),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       expect(segmenter.inputWidth, 256);
@@ -1861,7 +1958,9 @@ void main() {
       final imageBytes = _createTestImage(256, 256);
 
       // General model
-      final general = await SelfieSegmentation.create();
+      final general = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final gMask = await general.callFromBytes(imageBytes);
       expect(gMask, isNot(isA<MulticlassSegmentationMask>()));
       general.dispose();
@@ -1870,6 +1969,7 @@ void main() {
       // Landscape model
       final landscape = await SelfieSegmentation.create(
         config: SegmentationConfig(model: SegmentationModel.landscape),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
       final lMask = await landscape.callFromBytes(imageBytes);
       expect(lMask, isNot(isA<MulticlassSegmentationMask>()));
@@ -1880,6 +1980,7 @@ void main() {
       if (multiclassAvailable) {
         final multiclass = await SelfieSegmentation.create(
           config: SegmentationConfig(model: SegmentationModel.multiclass),
+          loadModelBytes: FaceModelAssetLoader().call,
         );
         final mMask = await multiclass.callFromBytes(imageBytes);
         expect(mMask, isA<MulticlassSegmentationMask>());
@@ -1906,6 +2007,7 @@ void main() {
         for (int i = 0; i < 30; i++) {
           final binary = await SelfieSegmentation.create(
             config: const SegmentationConfig(model: SegmentationModel.general),
+            loadModelBytes: FaceModelAssetLoader().call,
           );
           final binaryMask = await binary.callFromBytes(imageBytes);
           expect(binaryMask, isNot(isA<MulticlassSegmentationMask>()));
@@ -1915,6 +2017,7 @@ void main() {
             config: const SegmentationConfig(
               model: SegmentationModel.multiclass,
             ),
+            loadModelBytes: FaceModelAssetLoader().call,
           );
           final multiMask = await multiclass.callFromBytes(imageBytes);
           expect(multiMask, isA<MulticlassSegmentationMask>());
@@ -1944,6 +2047,7 @@ void main() {
       print('\n--- Testing classMask for each class index ---');
       final segmenter = await SelfieSegmentation.create(
         config: SegmentationConfig(model: SegmentationModel.multiclass),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
       final imageBytes = _createTestImage(128, 128);
       final mask =
@@ -1978,6 +2082,7 @@ void main() {
       print('\n--- Testing named accessors ---');
       final segmenter = await SelfieSegmentation.create(
         config: SegmentationConfig(model: SegmentationModel.multiclass),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
       final imageBytes = _createTestImage(64, 64);
       final mask =
@@ -2007,6 +2112,7 @@ void main() {
       print('\n--- Testing classMask bounds checking ---');
       final segmenter = await SelfieSegmentation.create(
         config: SegmentationConfig(model: SegmentationModel.multiclass),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
       final imageBytes = _createTestImage(64, 64);
       final mask =
@@ -2030,6 +2136,7 @@ void main() {
       print('\n--- Testing multiclass mask utility methods ---');
       final segmenter = await SelfieSegmentation.create(
         config: SegmentationConfig(model: SegmentationModel.multiclass),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
       final imageBytes = _createTestImage(128, 128);
       final mask =
@@ -2073,7 +2180,7 @@ void main() {
 
       print('\n--- Testing SegmentationWorker with default model ---');
       final worker = SegmentationWorker();
-      await worker.initialize();
+      await worker.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final imageBytes = _createTestImage(256, 256);
       final mask = await worker.segment(imageBytes);
@@ -2097,6 +2204,7 @@ void main() {
       final worker = SegmentationWorker();
       await worker.initialize(
         config: SegmentationConfig(model: SegmentationModel.multiclass),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       final imageBytes = _createTestImage(256, 256);
@@ -2124,6 +2232,7 @@ void main() {
       final worker = SegmentationWorker();
       await worker.initialize(
         config: SegmentationConfig(model: SegmentationModel.landscape),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       final imageBytes = _createTestImage(640, 360);
@@ -2150,7 +2259,10 @@ void main() {
 
       print('\n--- Testing FaceDetector with default model ---');
       final detector = FaceDetector();
-      await detector.initialize(withSegmentation: true);
+      await detector.initialize(
+        withSegmentation: true,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       final imageBytes = _createTestImage(256, 256);
       final mask = await detector.getSegmentationMask(imageBytes);
@@ -2176,6 +2288,7 @@ void main() {
         segmentationConfig: SegmentationConfig(
           model: SegmentationModel.multiclass,
         ),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       final imageBytes = _createTestImage(256, 256);
@@ -2202,6 +2315,7 @@ void main() {
         segmentationConfig: SegmentationConfig(
           model: SegmentationModel.landscape,
         ),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       final imageBytes = _createTestImage(640, 360);

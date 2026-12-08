@@ -25,7 +25,10 @@ void main() {
     )).buffer.asUint8List();
 
     final detector = FaceDetector();
-    await detector.initialize(useCompiledModel: true);
+    await detector.initialize(
+      useCompiledModel: true,
+      loadModelBytes: FaceModelAssetLoader().call,
+    );
     addTearDown(detector.dispose);
 
     for (var i = 0; i < _iterations; i++) {

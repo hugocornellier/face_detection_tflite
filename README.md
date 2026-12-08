@@ -12,7 +12,7 @@
 </p>
 
 Flutter implementation of Google's MediaPipe face and facial landmark detection models using LiteRT (formerly TensorFlow Lite).
-Runs 100% offline/on-device. Highly performant: full detection runs in ~8ms per face, with a fast mode around 3.5ms. All work on a background isolate so the UI thread is never blocked.
+Runs 100% on-device, and fully offline once its models are bundled or cached (see [Getting the models](#getting-the-models)). Highly performant: full detection runs in ~8ms per face, with a fast mode around 3.5ms. All work on a background isolate so the UI thread is never blocked.
 
 > **~5.5x faster than Google ML Kit** on equivalent face detection tasks ([benchmark source](example/integration_test/mlkit_benchmark_test.dart))<sup>[†](#mlkit-comparison-benchmark)</sup>
 
@@ -27,7 +27,8 @@ Runs 100% offline/on-device. Highly performant: full detection runs in ~8ms per 
 
 ## Features
 
-- On-device face detection, runs fully offline
+- On-device face detection, runs fully offline with bundled or cached models
+- You choose how the models are obtained: bundled at build time, downloaded at runtime (the default) or from your own source
 - Face landmarks, bounding boxes & eye tracking (iris + 71-point eye mesh)
 - 468 point mesh with 3D depth information (x, y, z coordinates)
 - Head pose: pitch, yaw & roll Euler angles (ML Kit compatible conventions)
@@ -47,7 +48,8 @@ Runs 100% offline/on-device. Highly performant: full detection runs in ~8ms per 
 import 'package:face_detection_tflite/face_detection_tflite.dart';
 
 Future main() async {
-  // Initialize detector, run inference on image
+  // Initialize detector (downloads and caches its models on first use, see
+  // "Getting the models" to bundle them instead), run inference on image
   FaceDetector fd = await FaceDetector.create();
   List<Face> faces = await fd.detectFacesFromFilepath('path/to/image.jpg');
 
@@ -97,46 +99,137 @@ All TFLite models are sourced from Google's [MediaPipe](https://mediapipe.dev/) 
 
 `face_blendshapes.tflite` (955,312 bytes, SHA-256 `4f36dded049db18d76048567439b2a7f58f1daabc00d78bfe8f3ad396a2d2082`) is extracted from Google's official `face_landmarker.task` float16 v1 bundle. All models are Apache 2.0 licensed.
 
-### Loading models at runtime (smaller app binary)
+## Getting the models
 
-The models add ~28 MB to your app. They ship bundled as package assets and load
-automatically, so by default you don't have to do anything. If you'd rather keep
-them out of your binary and fetch them on demand, exclude the package's
-`assets/models/**` from your build and pass a `loadModelBytes` callback so the
-detector sources bytes from elsewhere:
+Since 7.0.0 the package no longer ships its `.tflite` files: every app that
+used it carried all twelve models (about 31 MB), even the ones it never ran.
+Your app now picks which models it uses and where they come from. Every
+entry point that loads a model (`FaceDetector.create`,
+`FaceDetector.initialize`, `FaceDetector.initializeSegmentation`,
+`SelfieSegmentation.create` and the single-model `create` methods) takes an
+optional `loadModelBytes: Future<Uint8List> Function(String modelFileName)`.
+
+| Model file | Size | Needed for |
+|------------|------|------------|
+| `face_detection_back.tflite` | 0.3 MB | `FaceDetectionModel.backCamera` (the default) |
+| `face_detection_front.tflite` | 0.2 MB | `FaceDetectionModel.frontCamera` |
+| `face_detection_short_range.tflite` | 0.2 MB | `FaceDetectionModel.shortRange` |
+| `face_detection_full_range.tflite` | 1.1 MB | `FaceDetectionModel.full` |
+| `face_detection_full_range_sparse.tflite` | 0.7 MB | `FaceDetectionModel.fullSparse` |
+| `face_landmark.tflite` | 2.4 MB | every `FaceDetector` (mesh) |
+| `iris_landmark.tflite` | 2.6 MB | every `FaceDetector` (iris) |
+| `mobilefacenet.tflite` | 5.2 MB | every `FaceDetector` (embeddings) |
+| `face_blendshapes.tflite` | 1.0 MB | every `FaceDetector` (blendshapes) |
+| `selfie_segmenter.tflite` | 0.2 MB | `SegmentationModel.general` (the default) |
+| `selfie_segmenter_landscape.tflite` | 0.3 MB | `SegmentationModel.landscape` |
+| `selfie_multiclass.tflite` | 16.4 MB | `SegmentationModel.multiclass` |
+
+A default `FaceDetector` needs `face_detection_back.tflite` plus the four
+"every `FaceDetector`" files (11.5 MB); segmentation adds one more.
+`dart run face_detection_tflite:download_models --list` prints the same list
+with the SHA-256 of each file. The files are hosted on this repository's
+[`models-v1` release](https://github.com/hugocornellier/face_detection_tflite/releases/tag/models-v1).
+
+**A: every model bundled at build time (fully offline).** In your app's root
+folder:
+
+```sh
+dart run face_detection_tflite:download_models --all
+```
+
+It downloads the files into `assets/face_detection_tflite/models/`, checks
+their SHA-256 and prints the line to add under `flutter: assets:` in your
+`pubspec.yaml` (`- assets/face_detection_tflite/models/`). Then:
 
 ```dart
-await detector.initialize(
-  model: FaceDetectionModel.shortRange,
-  loadModelBytes: (fileName) async {
-    // Return the raw bytes for `fileName`, e.g. from your own cache.
-    return myCache.read(fileName);
-  },
+final detector = await FaceDetector.create(
+  loadModelBytes: FaceModelAssetLoader().call,
 );
 ```
 
-For the common case, the package ships a ready-made loader, `ReleaseModelLoader`,
-that downloads the models from this package's GitHub Release on first use, caches
-them (on disk on native platforms, in memory on web), and verifies every download
-against a built-in SHA-256 checksum table. It is callable, so pass an instance
-directly:
+**B: only the models you use bundled at build time.** For example, an
+offline app that runs the default detector without segmentation ships
+11.5 MB of models instead of 31 MB:
 
-```dart
-final modelLoader = ReleaseModelLoader(
-  // optional: report download progress to your UI
-  onProgress: (file, received, total) => debugPrint('$file $received/$total'),
-);
-
-await detector.initialize(
-  model: FaceDetectionModel.shortRange,
-  loadModelBytes: modelLoader,
-);
-await detector.initializeSegmentation(loadModelBytes: modelLoader);
+```sh
+dart run face_detection_tflite:download_models --models face_detection_back.tflite,face_landmark.tflite,iris_landmark.tflite,mobilefacenet.tflite,face_blendshapes.tflite
 ```
 
-Reuse one `ReleaseModelLoader` across detectors so concurrent and repeat requests
-for the same file share a single download. `loadModelBytes` remains the escape
-hatch for any custom source (a different host, app documents, a picked file…).
+```dart
+final detector = await FaceDetector.create(
+  loadModelBytes: FaceModelAssetLoader().call,
+);
+```
+
+Asking for a model that is not bundled throws a `FaceModelDownloadException`
+whose message gives the exact command and pubspec line that fix it.
+
+**C: downloaded at runtime (the default).** With no `loadModelBytes`, the
+package downloads each model it needs on first use from the `models-v1`
+release, checks its SHA-256 and caches it on the device; later runs load it
+from the cache. To control when and what is downloaded, for example to fetch
+the multiclass segmenter on Wi-Fi before the user opens a feature that needs
+it:
+
+```dart
+final downloader = FaceModelDownloader(
+  onProgress: (file, received, total) => print('$file: $received / $total'),
+);
+await downloader.prefetch(['selfie_multiclass.tflite']); // optional, any time
+final detector = await FaceDetector.create(
+  withSegmentation: true,
+  segmentationConfig: const SegmentationConfig(
+    model: SegmentationModel.multiclass,
+  ),
+  loadModelBytes: downloader.call,
+);
+// downloader.isCached(name), downloader.remove(name), downloader.clearCache()
+```
+
+**D: some bundled, some downloaded, the rest excluded.** Bundle the five
+detector files with `download_models --models ...` (as in B), let the
+general segmenter download when segmentation is first used, and make sure
+no other model is ever fetched:
+
+```dart
+final detector = await FaceDetector.create(
+  loadModelBytes: FaceModelAssetLoader(
+    fallback: FaceModelDownloader(
+      allowedModels: {'selfie_segmenter.tflite'},
+    ).call,
+  ).call,
+);
+```
+
+A model outside `allowedModels` throws a `FaceModelDownloadException` at
+once, without touching the network. `initializeSegmentation` reuses the
+`loadModelBytes` given to `create`/`initialize` unless you pass another one.
+
+**Your own source.** `loadModelBytes` accepts any function that returns the
+bytes of a file by its bare name: your own server (or
+`FaceModelDownloader(baseUrl: ..., verifyChecksum: false)` for a mirror with
+other files), a file picker, an encrypted store.
+
+**Platform notes for runtime downloads (C and D).**
+
+- Android: add `<uses-permission android:name="android.permission.INTERNET"/>`
+  to `android/app/src/main/AndroidManifest.xml` (debug builds have it, release
+  builds do not unless you add it).
+- macOS: add `com.apple.security.network.client` set to `true` to both
+  `macos/Runner/DebugProfile.entitlements` and `Release.entitlements` when
+  the app is sandboxed.
+- iOS, Linux and Windows need nothing extra.
+- Web: the default downloader fetches the files from
+  `raw.githubusercontent.com` (GitHub release downloads do not allow
+  cross-origin requests) and caches them in the browser's Cache Storage.
+  Bundling (A, B) works on the web the same way.
+- Native files are cached under the application support directory
+  (`<support dir>/face_detection_tflite/models-v1/`); pass `cacheDirectory`
+  to choose another folder.
+
+When a model cannot be obtained (offline, missing permission or
+entitlement, a file that is not bundled), the `FaceModelDownloadException`
+message says what to do.
 
 ## Bounding Boxes
 

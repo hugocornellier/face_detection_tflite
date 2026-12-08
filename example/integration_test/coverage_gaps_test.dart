@@ -32,7 +32,7 @@ void main() {
   Future<bool> checkModels() async {
     try {
       await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/selfie_segmenter.tflite',
+        'assets/face_detection_tflite/models/selfie_segmenter.tflite',
       );
       return true;
     } catch (_) {
@@ -67,7 +67,7 @@ void main() {
         final detector = FaceDetector();
 
         // First lifecycle
-        await detector.initialize();
+        await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
         expect(detector.isReady, true);
         final faces1 = await detector.detectFacesFromBytes(imageBytes);
         expect(faces1, isNotEmpty);
@@ -79,7 +79,7 @@ void main() {
         expect(detector.isReady, false);
 
         // Re-initialize same instance
-        await detector.initialize();
+        await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
         expect(detector.isReady, true);
 
         // Should still work
@@ -98,7 +98,10 @@ void main() {
       print('\n--- Testing dispose -> re-init with different model ---');
       final detector = FaceDetector();
 
-      await detector.initialize(model: FaceDetectionModel.backCamera);
+      await detector.initialize(
+        model: FaceDetectionModel.backCamera,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       expect(detector.isReady, true);
       final faces1 = await detector.detectFacesFromBytes(
         imageBytes,
@@ -109,7 +112,10 @@ void main() {
 
       detector.dispose();
 
-      await detector.initialize(model: FaceDetectionModel.frontCamera);
+      await detector.initialize(
+        model: FaceDetectionModel.frontCamera,
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       expect(detector.isReady, true);
       final faces2 = await detector.detectFacesFromBytes(
         imageBytes,
@@ -126,7 +132,7 @@ void main() {
       print('\n--- Testing full mode after dispose -> re-init ---');
       final detector = FaceDetector();
 
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       final faces1 = await detector.detectFacesFromBytes(
         imageBytes,
         mode: FaceDetectionMode.full,
@@ -136,7 +142,7 @@ void main() {
       expect(faces1.first.mesh!.length, 468);
 
       detector.dispose();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final faces2 = await detector.detectFacesFromBytes(
         imageBytes,
@@ -154,7 +160,7 @@ void main() {
       print('\n--- Testing embeddings after dispose -> re-init ---');
       final detector = FaceDetector();
 
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       expect(detector.isEmbeddingReady, true);
       final faces1 = await detector.detectFacesFromBytes(
         imageBytes,
@@ -165,7 +171,7 @@ void main() {
       expect(emb1.length, 192);
 
       detector.dispose();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       expect(detector.isEmbeddingReady, true);
 
       final faces2 = await detector.detectFacesFromBytes(
@@ -196,7 +202,7 @@ void main() {
         print('\n--- Testing segmentation after dispose -> re-init ---');
         final detector = FaceDetector();
 
-        await detector.initialize();
+        await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
         await detector.initializeSegmentation();
         expect(detector.isSegmentationReady, true);
         final mask1 = await detector.getSegmentationMask(imageBytes);
@@ -205,7 +211,7 @@ void main() {
         detector.dispose();
         expect(detector.isSegmentationReady, false);
 
-        await detector.initialize();
+        await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
         await detector.initializeSegmentation();
         expect(detector.isSegmentationReady, true);
         final mask2 = await detector.getSegmentationMask(imageBytes);
@@ -224,7 +230,7 @@ void main() {
       final detector = FaceDetector();
 
       for (int i = 0; i < 5; i++) {
-        await detector.initialize();
+        await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
         expect(detector.isReady, true);
         final faces = await detector.detectFacesFromBytes(imageBytes);
         expect(faces, isNotEmpty, reason: 'Cycle $i: should detect faces');
@@ -245,7 +251,7 @@ void main() {
       print('\n--- Testing IrisLandmark.createFromFile ---');
 
       final modelPath = await writeAssetToTempFile(
-        'packages/face_detection_tflite/assets/models/iris_landmark.tflite',
+        'assets/face_detection_tflite/models/iris_landmark.tflite',
         'iris_landmark.tflite',
       );
 
@@ -254,7 +260,7 @@ void main() {
 
         // Create a small eye crop for inference
         final detector = FaceDetector();
-        await detector.initialize();
+        await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
         final faces = await detector.detectFacesFromBytes(
           imageBytes,
           mode: FaceDetectionMode.full,
@@ -305,7 +311,7 @@ void main() {
       print('\n--- Testing IrisLandmark.createFromFile with XNNPACK ---');
 
       final modelPath = await writeAssetToTempFile(
-        'packages/face_detection_tflite/assets/models/iris_landmark.tflite',
+        'assets/face_detection_tflite/models/iris_landmark.tflite',
         'iris_landmark.tflite',
       );
 
@@ -350,7 +356,7 @@ void main() {
       print('\n--- Testing IrisLandmark.callWithIsolate ---');
 
       final modelPath = await writeAssetToTempFile(
-        'packages/face_detection_tflite/assets/models/iris_landmark.tflite',
+        'assets/face_detection_tflite/models/iris_landmark.tflite',
         'iris_landmark.tflite',
       );
 
@@ -384,7 +390,7 @@ void main() {
       print('\n--- Testing callWithIsolate with invalid bytes ---');
 
       final modelPath = await writeAssetToTempFile(
-        'packages/face_detection_tflite/assets/models/iris_landmark.tflite',
+        'assets/face_detection_tflite/models/iris_landmark.tflite',
         'iris_landmark.tflite',
       );
 
@@ -443,6 +449,7 @@ void main() {
         // Create with very small maxOutputSize
         final segmenter = await SelfieSegmentation.create(
           config: const SegmentationConfig(maxOutputSize: 64),
+          loadModelBytes: FaceModelAssetLoader().call,
         );
 
         final mask = await segmenter.callFromBytes(imageBytes);
@@ -486,9 +493,11 @@ void main() {
 
         final segmenter1 = await SelfieSegmentation.create(
           config: const SegmentationConfig(maxOutputSize: 128),
+          loadModelBytes: FaceModelAssetLoader().call,
         );
         final segmenter2 = await SelfieSegmentation.create(
           config: const SegmentationConfig(maxOutputSize: 4096),
+          loadModelBytes: FaceModelAssetLoader().call,
         );
 
         final mask1 = await segmenter1.callFromBytes(imageBytes);
@@ -526,6 +535,7 @@ void main() {
           model: SegmentationModel.general,
           validateModel: true,
         ),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       expect(segmenter.outputChannels, 1);
@@ -546,7 +556,7 @@ void main() {
 
       // Load the general model bytes
       final generalModelData = await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/selfie_segmenter.tflite',
+        'assets/face_detection_tflite/models/selfie_segmenter.tflite',
       );
       final generalModelBytes = generalModelData.buffer.asUint8List();
 
@@ -579,7 +589,7 @@ void main() {
         print('\n--- Testing validateModel=false bypasses validation ---');
 
         final generalModelData = await rootBundle.load(
-          'packages/face_detection_tflite/assets/models/selfie_segmenter.tflite',
+          'assets/face_detection_tflite/models/selfie_segmenter.tflite',
         );
         final generalModelBytes = generalModelData.buffer.asUint8List();
 
@@ -615,7 +625,7 @@ void main() {
       print('\n--- Testing SegmentationWorker.segmentMat with BGRA ---');
 
       final worker = SegmentationWorker();
-      await worker.initialize();
+      await worker.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final mat = cv.Mat.create(rows: 256, cols: 256, type: cv.MatType.CV_8UC4);
       mat.setTo(cv.Scalar(100, 150, 200, 255));
@@ -643,7 +653,7 @@ void main() {
       print('\n--- Testing SegmentationWorker.segmentMat with grayscale ---');
 
       final worker = SegmentationWorker();
-      await worker.initialize();
+      await worker.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final mat = cv.Mat.create(rows: 256, cols: 256, type: cv.MatType.CV_8UC1);
       mat.setTo(cv.Scalar(128, 0, 0, 0));
@@ -678,7 +688,7 @@ void main() {
       print('\n--- Testing SegmentationWorker error recovery (Mat) ---');
 
       final worker = SegmentationWorker();
-      await worker.initialize();
+      await worker.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       // Send bad input
       final emptyMat = cv.Mat.empty();
@@ -719,7 +729,7 @@ void main() {
         print('\n--- Testing SegmentationWorker error recovery (bytes) ---');
 
         final worker = SegmentationWorker();
-        await worker.initialize();
+        await worker.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
         // Send bad input
         try {
@@ -750,7 +760,7 @@ void main() {
       print('\n--- Testing SegmentationWorker repeated error recovery ---');
 
       final worker = SegmentationWorker();
-      await worker.initialize();
+      await worker.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       for (int i = 0; i < 5; i++) {
         // Bad input
@@ -783,7 +793,9 @@ void main() {
 
       print('\n--- Testing disposeAsync sets isDisposed ---');
 
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       expect(segmenter.isDisposed, false);
 
       await segmenter.disposeAsync();
@@ -800,7 +812,9 @@ void main() {
 
       print('\n--- Testing disposeAsync idempotence ---');
 
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       await segmenter.disposeAsync();
       expect(segmenter.isDisposed, true);
@@ -824,7 +838,9 @@ void main() {
 
       print('\n--- Testing call() throws after disposeAsync ---');
 
-      final segmenter = await SelfieSegmentation.create();
+      final segmenter = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       // Run a successful inference first
       final mask = await segmenter.callFromBytes(imageBytes);
@@ -853,13 +869,17 @@ void main() {
 
       print('\n--- Testing disposeAsync then create new instance ---');
 
-      final seg1 = await SelfieSegmentation.create();
+      final seg1 = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final mask1 = await seg1.callFromBytes(imageBytes);
       expect(mask1.width, greaterThan(0));
       await seg1.disposeAsync();
 
       // Create a new instance - should work fine
-      final seg2 = await SelfieSegmentation.create();
+      final seg2 = await SelfieSegmentation.create(
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
       final mask2 = await seg2.callFromBytes(imageBytes);
       expect(mask2.width, greaterThan(0));
       expect(mask2.width, mask1.width);
@@ -878,7 +898,7 @@ void main() {
       print('\n--- Testing detectFacesFromMat with grayscale Mat ---');
 
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final grayMat = cv.Mat.create(
         rows: 256,
@@ -910,7 +930,7 @@ void main() {
       print('\n--- Testing detectFacesFromMat with BGRA Mat ---');
 
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       // Create a 256x256 BGRA Mat directly
       final bgraMat = cv.Mat.create(
@@ -942,7 +962,7 @@ void main() {
       print('\n--- Testing detectFaces with IMREAD_GRAYSCALE ---');
 
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       // Decode the real image as grayscale via imdecode flag
       final grayMat = cv.imdecode(imageBytes, cv.IMREAD_GRAYSCALE);
@@ -971,7 +991,7 @@ void main() {
     test('detectFacesFromBytes() throws StateError after dispose', () async {
       print('\n--- Testing detectFaces after dispose ---');
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       detector.dispose();
 
       expect(() => detector.detectFacesFromBytes(imageBytes), throwsStateError);
@@ -981,7 +1001,7 @@ void main() {
     test('detectFacesFromMat() throws StateError after dispose', () async {
       print('\n--- Testing detectFacesFromMat after dispose ---');
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       detector.dispose();
 
       final mat = cv.imdecode(imageBytes, cv.IMREAD_COLOR);
@@ -996,7 +1016,7 @@ void main() {
     test('getFaceEmbedding() throws StateError after dispose', () async {
       print('\n--- Testing getFaceEmbedding after dispose ---');
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       // Get a valid face first
       final faces = await detector.detectFacesFromBytes(
@@ -1017,7 +1037,7 @@ void main() {
     test('getFaceEmbeddingFromMat() throws StateError after dispose', () async {
       print('\n--- Testing getFaceEmbeddingFromMat after dispose ---');
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final faces = await detector.detectFacesFromBytes(
         imageBytes,
@@ -1042,7 +1062,7 @@ void main() {
     test('getFaceEmbeddings() throws StateError after dispose', () async {
       print('\n--- Testing getFaceEmbeddings after dispose ---');
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
 
       final faces = await detector.detectFacesFromBytes(
         imageBytes,
@@ -1066,7 +1086,7 @@ void main() {
       }
       print('\n--- Testing getSegmentationMask after dispose ---');
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       await detector.initializeSegmentation();
       expect(detector.isSegmentationReady, true);
 
@@ -1085,7 +1105,7 @@ void main() {
         }
         print('\n--- Testing getSegmentationMaskFromMat after dispose ---');
         final detector = FaceDetector();
-        await detector.initialize();
+        await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
         await detector.initializeSegmentation();
 
         detector.dispose();
@@ -1112,7 +1132,7 @@ void main() {
     test('dispose() twice on initialized detector does not throw', () async {
       print('\n--- Testing double dispose on initialized detector ---');
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       expect(detector.isReady, true);
 
       detector.dispose();
@@ -1131,7 +1151,7 @@ void main() {
       }
       print('\n--- Testing double dispose with segmentation ---');
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       await detector.initializeSegmentation();
       expect(detector.isSegmentationReady, true);
 
@@ -1154,7 +1174,7 @@ void main() {
       }
       print('\n--- Testing initializeSegmentation with performance config ---');
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       await detector.initializeSegmentation(
         config: SegmentationConfig.performance,
       );
@@ -1175,7 +1195,7 @@ void main() {
       }
       print('\n--- Testing initializeSegmentation with fast config ---');
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       await detector.initializeSegmentation(config: SegmentationConfig.fast);
       expect(detector.isSegmentationReady, true);
 
@@ -1194,7 +1214,7 @@ void main() {
       }
       print('\n--- Testing initializeSegmentation with landscape model ---');
       final detector = FaceDetector();
-      await detector.initialize();
+      await detector.initialize(loadModelBytes: FaceModelAssetLoader().call);
       await detector.initializeSegmentation(
         config: const SegmentationConfig(model: SegmentationModel.landscape),
       );
@@ -1218,6 +1238,7 @@ void main() {
       final detector = FaceDetector();
       await detector.initialize(
         performanceConfig: const PerformanceConfig(numThreads: 2),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
       expect(detector.isReady, true);
 
@@ -1236,6 +1257,7 @@ void main() {
       final detector = FaceDetector();
       await detector.initialize(
         performanceConfig: PerformanceConfig.xnnpack(numThreads: 1),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
       expect(detector.isReady, true);
 

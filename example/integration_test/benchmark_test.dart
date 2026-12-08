@@ -144,6 +144,7 @@ void main() {
           config: SegmentationConfig(
             performanceConfig: PerformanceConfig.xnnpack(),
           ),
+          loadModelBytes: FaceModelAssetLoader().call,
         );
 
         print('\n${'=' * 60}');
@@ -199,7 +200,8 @@ void main() {
 
     test('Benchmark segmentation FAST mode (no isolate overhead)', () async {
       final segmenter = await SelfieSegmentation.create(
-        config: SegmentationConfig.fast, // useIsolate: false
+        config: SegmentationConfig
+            .fast, // useIsolate: false, loadModelBytes: FaceModelAssetLoader().call
       );
 
       print('\n${'=' * 60}');
@@ -259,6 +261,7 @@ void main() {
           config: SegmentationConfig(
             performanceConfig: PerformanceConfig.xnnpack(),
           ),
+          loadModelBytes: FaceModelAssetLoader().call,
         );
 
         print('\n${'=' * 60}');
@@ -319,6 +322,7 @@ void main() {
         config: SegmentationConfig(
           performanceConfig: PerformanceConfig.xnnpack(),
         ),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       print('\n${'=' * 60}');
@@ -379,6 +383,7 @@ void main() {
         config: SegmentationConfig(
           performanceConfig: PerformanceConfig.xnnpack(),
         ),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       print('\n${'=' * 60}');
@@ -433,6 +438,7 @@ void main() {
         config: SegmentationConfig(
           performanceConfig: PerformanceConfig.xnnpack(),
         ),
+        loadModelBytes: FaceModelAssetLoader().call,
       );
 
       print('\n${'=' * 60}');
@@ -494,7 +500,7 @@ void main() {
       'Benchmark multiclass segmentation (call with Mat, direct invoke)',
       () async {
         const modelAsset =
-            'packages/face_detection_tflite/assets/models/selfie_multiclass.tflite';
+            'assets/face_detection_tflite/models/selfie_multiclass.tflite';
         try {
           await rootBundle.load(modelAsset);
         } catch (_) {
@@ -508,6 +514,7 @@ void main() {
             performanceConfig: PerformanceConfig.xnnpack(),
             useIsolate: false,
           ),
+          loadModelBytes: FaceModelAssetLoader().call,
         );
 
         print('\n${'=' * 60}');
@@ -560,7 +567,10 @@ void main() {
   group('FaceDetector - Performance Benchmarks', () {
     test('Benchmark full mode with OpenCV (native SIMD)', () async {
       final detector = FaceDetector();
-      await detector.initialize(performanceConfig: PerformanceConfig.xnnpack());
+      await detector.initialize(
+        performanceConfig: PerformanceConfig.xnnpack(),
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       print('\n${'=' * 60}');
       print('BENCHMARK: Full Mode with OpenCV (detectFaces) + XNNPACK');
@@ -623,6 +633,7 @@ void main() {
         final detector = FaceDetector();
         await detector.initialize(
           performanceConfig: PerformanceConfig.xnnpack(),
+          loadModelBytes: FaceModelAssetLoader().call,
         );
 
         print('\n${'=' * 60}');
@@ -692,7 +703,10 @@ void main() {
 
     test('Benchmark comparison: Pipeline only (excludes decode)', () async {
       final detector = FaceDetector();
-      await detector.initialize(performanceConfig: PerformanceConfig.xnnpack());
+      await detector.initialize(
+        performanceConfig: PerformanceConfig.xnnpack(),
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       print('\n${'=' * 60}');
       print('BENCHMARK: Pipeline Performance (excludes image decode)');
@@ -751,7 +765,10 @@ void main() {
 
     test('Benchmark: Live camera simulation (fresh Mat each frame)', () async {
       final detector = FaceDetector();
-      await detector.initialize(performanceConfig: PerformanceConfig.xnnpack());
+      await detector.initialize(
+        performanceConfig: PerformanceConfig.xnnpack(),
+        loadModelBytes: FaceModelAssetLoader().call,
+      );
 
       print('\n${'=' * 60}');
       print('BENCHMARK: Live Camera Simulation');

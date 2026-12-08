@@ -110,7 +110,10 @@ Future<Map<(String, FaceDetectionMode), _BenchStats>> _benchmarkEngine(
 }) async {
   final stats = <(String, FaceDetectionMode), _BenchStats>{};
   final detector = FaceDetector();
-  await detector.initialize(useCompiledModel: useCompiledModel);
+  await detector.initialize(
+    useCompiledModel: useCompiledModel,
+    loadModelBytes: FaceModelAssetLoader().call,
+  );
   try {
     for (final entry in images.entries) {
       for (final mode in _modes) {
