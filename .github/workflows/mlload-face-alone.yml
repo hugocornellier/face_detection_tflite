@@ -14,13 +14,12 @@ env:
 
 jobs:
   unit:
-    if: false
     name: Unit VM + Chrome (${{ matrix.run }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        run: [1]
+        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
@@ -36,13 +35,12 @@ jobs:
         run: flutter test --platform chrome --timeout 120s test/model_downloader_test.dart test/model_loading/
 
   web:
-    if: false
     name: Web (${{ matrix.run }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        run: [1]
+        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
@@ -75,7 +73,6 @@ jobs:
           cat build/integration_response_data.json || true
 
   macos:
-    if: false
     name: macOS (${{ matrix.run }})
     runs-on: macos-15
     timeout-minutes: 90
@@ -83,7 +80,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        run: [1]
+        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
@@ -121,6 +118,7 @@ jobs:
           exit 1
 
   ios:
+    if: false
     name: iOS (${{ matrix.run }})
     runs-on: macos-15
     timeout-minutes: 160
@@ -128,7 +126,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        run: [1]
+        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
@@ -212,14 +210,13 @@ jobs:
           if [ "$ok" -ne 1 ]; then echo "::error::iOS model-loading test failed after $max attempts"; exit 1; fi
 
   android:
-    if: false
     name: Android (${{ matrix.run }})
     runs-on: ubuntu-latest
     timeout-minutes: 130
     strategy:
       fail-fast: false
       matrix:
-        run: [1]
+        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
       - name: Free disk space
@@ -312,14 +309,13 @@ jobs:
           script: bash "$RUNNER_TEMP/run-android-test.sh"
 
   linux:
-    if: false
     name: Linux (${{ matrix.run }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        run: [1]
+        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
       - name: Install Linux dependencies
@@ -373,14 +369,13 @@ jobs:
           fi
 
   windows:
-    if: false
     name: Windows (${{ matrix.run }})
     runs-on: windows-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        run: [1]
+        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
