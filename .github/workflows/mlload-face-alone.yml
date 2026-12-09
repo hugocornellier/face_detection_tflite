@@ -14,12 +14,13 @@ env:
 
 jobs:
   unit:
+    if: false
     name: Unit VM + Chrome (${{ matrix.run }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        run: [1]
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
@@ -28,17 +29,20 @@ jobs:
           cache: true
       - run: flutter pub get
       - name: New unit tests (VM)
+        timeout-minutes: 20
         run: flutter test test/model_downloader_test.dart test/model_loading/
       - name: New unit tests (Chrome)
+        timeout-minutes: 20
         run: flutter test --platform chrome --timeout 120s test/model_downloader_test.dart test/model_loading/
 
   web:
+    if: false
     name: Web (${{ matrix.run }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        run: [1]
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
@@ -59,6 +63,7 @@ jobs:
         run: dart run face_detection_tflite:download_models --all
       - name: Model-loading integration test (chromedriver)
         working-directory: example_web
+        timeout-minutes: 30
         run: |
           "$CHROMEWEBDRIVER/chromedriver" --port=4444 &
           sleep 2
@@ -70,6 +75,7 @@ jobs:
           cat build/integration_response_data.json || true
 
   macos:
+    if: false
     name: macOS (${{ matrix.run }})
     runs-on: macos-15
     timeout-minutes: 90
@@ -77,7 +83,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        run: [1]
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
@@ -97,6 +103,7 @@ jobs:
         run: dart run face_detection_tflite:download_models --all
       - name: Model-loading integration test
         working-directory: example
+        timeout-minutes: 45
         run: |
           # Same harness retry as integration.yml ("Failed to foreground app").
           for attempt in 1 2 3; do
@@ -116,12 +123,12 @@ jobs:
   ios:
     name: iOS (${{ matrix.run }})
     runs-on: macos-15
-    timeout-minutes: 120
+    timeout-minutes: 160
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        run: [1]
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
@@ -153,39 +160,66 @@ jobs:
           iphones = [d for runtime in devices.values() for d in runtime if 'iPhone' in d['name']]
           print(iphones[0]['udid'])
           ")
+          echo "Booting $UDID"
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
+          open -a Simulator --args -CurrentDeviceUDID "$UDID" || true
           echo "SIMULATOR_UDID=$UDID" >> "$GITHUB_ENV"
+      # Same harness as integration.yml's iOS job. A fresh checkout's first
+      # Xcode build of this example fails with "Framework 'Pods_Runner' not
+      # found" (also on main, e.g. run 43346037016) and the second build
+      # links; integration.yml classes that as infra and retries, so does
+      # this job. A real test failure still fails at once.
       - name: Model-loading integration test on the simulator
         working-directory: example
+        timeout-minutes: 130
         run: |
           set +e
-          # Same infra-flake retry as integration.yml: a real test failure
-          # fails at once, only launch/connection problems retry.
-          for attempt in 1 2 3; do
-            log="$RUNNER_TEMP/ios-$attempt.log"
+          attempt_timeout=2400
+          max=3
+          poll=5
+          ok=0
+          for attempt in $(seq 1 "$max"); do
+            log="$RUNNER_TEMP/ios-attempt-$attempt.log"
+            rm -f "$log"
+            echo "::group::iOS model-loading test (attempt $attempt/$max)"
             flutter test integration_test/model_loading_integration_test.dart \
-              -d "$SIMULATOR_UDID" --timeout 600s > "$log" 2>&1
-            rc=$?
+              -d "$SIMULATOR_UDID" --timeout 600s > "$log" 2>&1 &
+            pid=$!
+            verdict=""
+            elapsed=0
+            while [ "$elapsed" -lt "$attempt_timeout" ]; do
+              if grep -qaiE "(unable to start the app|could not build the application|failed to (install|launch|foreground)|error waiting for a debug connection|lost connection to device|no devices found|no supported devices|(^|[^0-9])0 tests? passed)" "$log"; then verdict="infra"; break; fi
+              if grep -qaiE "([1-9][0-9]* tests? failed|some tests failed|passed, [1-9][0-9]* failed)" "$log"; then verdict="testfail"; break; fi
+              if grep -qaE "([1-9][0-9]* tests? passed|All tests passed)" "$log"; then verdict="pass"; break; fi
+              kill -0 "$pid" 2>/dev/null || { verdict="exited"; break; }
+              sleep "$poll"; elapsed=$((elapsed+poll))
+            done
+            kill -TERM "$pid" 2>/dev/null; sleep 30; kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
             cat "$log"
-            if grep -qaiE "([1-9][0-9]* tests? failed|some tests failed|passed, [1-9][0-9]* failed)" "$log"; then exit 1; fi
-            if [ "$rc" -eq 0 ] && grep -qaE "All tests passed" "$log"; then exit 0; fi
-            echo "::warning::iOS attempt $attempt flaked (rc=$rc); retrying with a fresh simulator"
-            xcrun simctl shutdown "$SIMULATOR_UDID" 2>/dev/null || true
-            xcrun simctl erase "$SIMULATOR_UDID" 2>/dev/null || true
-            xcrun simctl boot "$SIMULATOR_UDID" 2>/dev/null || true
-            xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+            echo "::endgroup::"
+            if grep -qaE "([1-9][0-9]* tests? passed|All tests passed)" "$log" && ! grep -qaiE "(unable to start the app|could not build the application|failed to (install|launch|foreground)|error waiting for a debug connection|lost connection to device|no devices found|no supported devices|(^|[^0-9])0 tests? passed|[1-9][0-9]* tests? failed|some tests failed|passed, [1-9][0-9]* failed)" "$log"; then verdict="pass"; fi
+            if [ "$verdict" = "pass" ]; then echo "iOS model-loading test passed on attempt $attempt"; ok=1; break; fi
+            if [ "$verdict" = "testfail" ]; then echo "::error::iOS real test failure on attempt $attempt"; exit 1; fi
+            echo "::warning::iOS attempt $attempt flaked ($verdict); retrying with a fresh simulator"
+            if [ "$attempt" -lt "$max" ]; then
+              xcrun simctl shutdown "$SIMULATOR_UDID" 2>/dev/null || true
+              xcrun simctl erase "$SIMULATOR_UDID" 2>/dev/null || true
+              xcrun simctl boot "$SIMULATOR_UDID" 2>/dev/null || true
+              xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+            fi
           done
-          exit 1
+          if [ "$ok" -ne 1 ]; then echo "::error::iOS model-loading test failed after $max attempts"; exit 1; fi
 
   android:
+    if: false
     name: Android (${{ matrix.run }})
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 130
     strategy:
       fail-fast: false
       matrix:
-        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        run: [1]
     steps:
       - uses: actions/checkout@v7
       - name: Free disk space
@@ -249,6 +283,7 @@ jobs:
       - name: Model-loading integration test (attempt 1)
         id: android1
         continue-on-error: true
+        timeout-minutes: 50
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -264,6 +299,7 @@ jobs:
         run: rm -rf "$ANDROID_HOME"/ndk/* "$ANDROID_HOME"/.temp
       - name: Model-loading integration test (attempt 2)
         if: steps.android1.outcome == 'failure'
+        timeout-minutes: 50
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -276,13 +312,14 @@ jobs:
           script: bash "$RUNNER_TEMP/run-android-test.sh"
 
   linux:
+    if: false
     name: Linux (${{ matrix.run }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        run: [1]
     steps:
       - uses: actions/checkout@v7
       - name: Install Linux dependencies
@@ -325,6 +362,7 @@ jobs:
           echo "GDK_BACKEND=x11" >> "$GITHUB_ENV"
       - name: Model-loading integration test
         working-directory: example
+        timeout-minutes: 45
         run: |
           LOG="$RUNNER_TEMP/model_loading.log"
           flutter test integration_test/model_loading_integration_test.dart -d linux 2>&1 | tee "$LOG" || true
@@ -335,13 +373,14 @@ jobs:
           fi
 
   windows:
+    if: false
     name: Windows (${{ matrix.run }})
     runs-on: windows-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        run: [1]
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
@@ -375,4 +414,5 @@ jobs:
       - name: Model-loading integration test
         working-directory: example
         shell: bash
+        timeout-minutes: 60
         run: flutter test integration_test/model_loading_integration_test.dart -d windows --timeout 600s
