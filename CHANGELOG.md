@@ -39,7 +39,8 @@ the README.
   segmentation model when asked); the face mesh, iris and blendshape models
   load the first time a detection mode needs them, and the embedding model
   the first time an embedding method runs. Apps that never compute
-  embeddings never download, bundle or load it.
+  embeddings never download, bundle or load it. `isEmbeddingReady` is
+  therefore false until the first embedding call.
 
 ### Added
 

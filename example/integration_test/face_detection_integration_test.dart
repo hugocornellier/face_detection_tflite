@@ -1159,7 +1159,8 @@ void main() {
     });
 
     test('should generate face embedding from detected face', () async {
-      expect(detector.isEmbeddingReady, true);
+      // The embedding model loads on the first embedding call.
+      expect(detector.isEmbeddingReady, false);
 
       final ByteData data = await rootBundle.load(
         'assets/samples/landmark-ex1.jpg',
@@ -1173,6 +1174,7 @@ void main() {
       expect(faces, isNotEmpty);
 
       final embedding = await detector.getFaceEmbedding(faces.first, bytes);
+      expect(detector.isEmbeddingReady, true);
 
       expect(embedding, isNotNull);
       expect(embedding.length, greaterThan(0));

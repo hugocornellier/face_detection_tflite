@@ -155,7 +155,8 @@ void main() {
       final detector = FaceDetector();
 
       await detector.initialize();
-      expect(detector.isEmbeddingReady, true);
+      // The embedding model loads on the first embedding call.
+      expect(detector.isEmbeddingReady, false);
       final faces1 = await detector.detectFacesFromBytes(
         imageBytes,
         mode: FaceDetectionMode.fast,
@@ -163,10 +164,11 @@ void main() {
       expect(faces1, isNotEmpty);
       final emb1 = await detector.getFaceEmbedding(faces1.first, imageBytes);
       expect(emb1.length, 256);
+      expect(detector.isEmbeddingReady, true);
 
       detector.dispose();
       await detector.initialize();
-      expect(detector.isEmbeddingReady, true);
+      expect(detector.isEmbeddingReady, false);
 
       final faces2 = await detector.detectFacesFromBytes(
         imageBytes,
@@ -175,6 +177,7 @@ void main() {
       expect(faces2, isNotEmpty);
       final emb2 = await detector.getFaceEmbedding(faces2.first, imageBytes);
       expect(emb2.length, 256);
+      expect(detector.isEmbeddingReady, true);
 
       // Embeddings from the same face should be similar
       final similarity = FaceDetector.compareFaces(emb1, emb2);
