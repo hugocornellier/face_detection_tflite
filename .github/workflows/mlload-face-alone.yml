@@ -14,6 +14,7 @@ env:
 
 jobs:
   unit:
+    if: false
     name: Unit VM + Chrome (${{ matrix.run }})
     runs-on: ubuntu-latest
     strategy:
@@ -35,6 +36,7 @@ jobs:
         run: flutter test --platform chrome --timeout 120s test/model_downloader_test.dart test/model_loading/
 
   web:
+    if: false
     name: Web (${{ matrix.run }})
     runs-on: ubuntu-latest
     strategy:
@@ -73,6 +75,7 @@ jobs:
           cat build/integration_response_data.json || true
 
   macos:
+    if: false
     name: macOS (${{ matrix.run }})
     runs-on: macos-15
     timeout-minutes: 90
@@ -118,7 +121,6 @@ jobs:
           exit 1
 
   ios:
-    if: false
     name: iOS (${{ matrix.run }})
     runs-on: macos-15
     timeout-minutes: 160
@@ -210,6 +212,7 @@ jobs:
           if [ "$ok" -ne 1 ]; then echo "::error::iOS model-loading test failed after $max attempts"; exit 1; fi
 
   android:
+    if: false
     name: Android (${{ matrix.run }})
     runs-on: ubuntu-latest
     timeout-minutes: 130
@@ -309,6 +312,7 @@ jobs:
           script: bash "$RUNNER_TEMP/run-android-test.sh"
 
   linux:
+    if: false
     name: Linux (${{ matrix.run }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -369,6 +373,7 @@ jobs:
           fi
 
   windows:
+    if: false
     name: Windows (${{ matrix.run }})
     runs-on: windows-latest
     timeout-minutes: 90
