@@ -19,7 +19,7 @@ import 'package:integration_test/integration_test.dart';
 
 const int _warmup = 20;
 const int _iterations = 100;
-const String _assetBase = 'packages/face_detection_tflite/assets/models';
+const String _assetBase = 'assets/face_detection_tflite/models';
 const List<String> _models = [
   'face_detection_back.tflite',
   'face_landmark.tflite',

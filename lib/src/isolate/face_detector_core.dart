@@ -4,10 +4,6 @@ part of '../native/face_native_lib.dart';
 class _DetectionIsolateStartupData {
   final SendPort sendPort;
   final TransferableTypedData faceDetectionBytes;
-  final TransferableTypedData faceLandmarkBytes;
-  final TransferableTypedData irisLandmarkBytes;
-  final TransferableTypedData faceBlendshapesBytes;
-  final TransferableTypedData embeddingBytes;
   final String modelName;
   final String performanceModeName;
   final int? numThreads;
@@ -22,10 +18,6 @@ class _DetectionIsolateStartupData {
   _DetectionIsolateStartupData({
     required this.sendPort,
     required this.faceDetectionBytes,
-    required this.faceLandmarkBytes,
-    required this.irisLandmarkBytes,
-    required this.faceBlendshapesBytes,
-    required this.embeddingBytes,
     required this.modelName,
     required this.performanceModeName,
     required this.numThreads,
@@ -114,11 +106,28 @@ class _FaceDetectorCore {
   /// Returns true when the embedding model is loaded and ready.
   bool get isEmbeddingReady => _embedding != null;
 
-  /// Initializes all TFLite models from pre-loaded bytes.
+  // Engine settings from [initializeFromBuffers], reused by [loadModels] for
+  // the models that load on first use.
+  PerformanceConfig _performanceConfig = const PerformanceConfig();
+  int _meshPoolSize = 3;
+  bool _useCompiledModel = false;
+  Set<Accelerator> _accelerators = const {Accelerator.gpu, Accelerator.cpu};
+  Precision _precision = Precision.fp32;
+
+  /// Whether the face mesh models are loaded (needed by `standard` and
+  /// `full` modes).
+  bool get isMeshReady => _meshPool != null;
+
+  /// Whether the iris models are loaded (needed by `full` mode).
+  bool get isIrisReady => _irisLeft != null && _irisRight != null;
+
+  /// Initializes the detection model, and any other model whose bytes are
+  /// given, from pre-loaded bytes. Models left out load later through
+  /// [loadModels], with the same engine settings.
   Future<void> initializeFromBuffers({
     required Uint8List faceDetectionBytes,
-    required Uint8List faceLandmarkBytes,
-    required Uint8List irisLandmarkBytes,
+    Uint8List? faceLandmarkBytes,
+    Uint8List? irisLandmarkBytes,
     Uint8List? faceBlendshapesBytes,
     Uint8List? embeddingBytes,
     required FaceDetectionModel model,
@@ -134,6 +143,11 @@ class _FaceDetectorCore {
     _minScore = minScore;
     _minFaceSize = minFaceSize;
     _minFacePresenceConfidence = minFacePresenceConfidence;
+    _performanceConfig = performanceConfig;
+    _meshPoolSize = meshPoolSize;
+    _useCompiledModel = useCompiledModel;
+    _accelerators = accelerators;
+    _precision = precision;
     try {
       _detector = useCompiledModel
           ? await FaceDetection.createCompiledFromBuffer(
@@ -147,67 +161,111 @@ class _FaceDetectorCore {
               model,
               performanceConfig: performanceConfig,
             );
-
-      _meshItems = [];
-      for (int i = 0; i < meshPoolSize; i++) {
-        _meshItems.add(
-          useCompiledModel
-              ? await FaceLandmark.createCompiledFromBuffer(
-                  faceLandmarkBytes,
-                  accelerators: accelerators,
-                  precision: precision,
-                )
-              : await FaceLandmark.createFromBuffer(
-                  faceLandmarkBytes,
-                  performanceConfig: performanceConfig,
-                ),
-        );
-      }
-      _meshPool = RoundRobinPool(_meshItems);
-
-      // Iris landmark is intentionally pinned to CPU regardless of user
-      // preference: the 64x64 model is below the compute size where GPU
-      // dispatch pays off (CPU runs ~0.50 ms vs ~0.68 ms GPU|CPU on macOS
-      // arm64). The accelerators/precision params are NOT forwarded here.
-      _irisLeft = useCompiledModel
-          ? await IrisLandmark.createCompiledFromBuffer(irisLandmarkBytes)
-          : await IrisLandmark.createFromBuffer(
-              irisLandmarkBytes,
-              performanceConfig: performanceConfig,
-            );
-      _irisRight = useCompiledModel
-          ? await IrisLandmark.createCompiledFromBuffer(irisLandmarkBytes)
-          : await IrisLandmark.createFromBuffer(
-              irisLandmarkBytes,
-              performanceConfig: performanceConfig,
-            );
-
-      // Blendshape classification (smile / eye-open). Like iris, this is a
-      // small model pinned to the CPU regardless of user preference: a
-      // 292-in / 52-out MLP is well below the GPU-dispatch payoff threshold.
-      if (faceBlendshapesBytes != null) {
-        _blendshapes = useCompiledModel
-            ? await FaceBlendshapesModel.createCompiledFromBuffer(
-                faceBlendshapesBytes,
-              )
-            : await FaceBlendshapesModel.createFromBuffer(faceBlendshapesBytes);
-      }
-
-      if (embeddingBytes != null) {
-        _embedding = useCompiledModel
-            ? await FaceEmbedding.createCompiledFromBuffer(
-                embeddingBytes,
-                accelerators: accelerators,
-                precision: precision,
-              )
-            : await FaceEmbedding.createFromBuffer(
-                embeddingBytes,
-                performanceConfig: performanceConfig,
-              );
-      }
+      await loadModels(
+        faceLandmarkBytes: faceLandmarkBytes,
+        irisLandmarkBytes: irisLandmarkBytes,
+        faceBlendshapesBytes: faceBlendshapesBytes,
+        embeddingBytes: embeddingBytes,
+      );
     } catch (e) {
       _cleanupOnInitError();
       rethrow;
+    }
+  }
+
+  /// Builds the models whose bytes are given and that are not loaded yet.
+  ///
+  /// A model that fails to build is left unloaded (a later call can retry);
+  /// models that were already loaded are kept.
+  Future<void> loadModels({
+    Uint8List? faceLandmarkBytes,
+    Uint8List? irisLandmarkBytes,
+    Uint8List? faceBlendshapesBytes,
+    Uint8List? embeddingBytes,
+  }) async {
+    final bool useCompiledModel = _useCompiledModel;
+    final PerformanceConfig performanceConfig = _performanceConfig;
+    final Set<Accelerator> accelerators = _accelerators;
+    final Precision precision = _precision;
+
+    if (faceLandmarkBytes != null && _meshPool == null) {
+      final List<FaceLandmark> items = [];
+      try {
+        for (int i = 0; i < _meshPoolSize; i++) {
+          items.add(
+            useCompiledModel
+                ? await FaceLandmark.createCompiledFromBuffer(
+                    faceLandmarkBytes,
+                    accelerators: accelerators,
+                    precision: precision,
+                  )
+                : await FaceLandmark.createFromBuffer(
+                    faceLandmarkBytes,
+                    performanceConfig: performanceConfig,
+                  ),
+          );
+        }
+      } catch (_) {
+        for (final FaceLandmark item in items) {
+          item.dispose();
+        }
+        rethrow;
+      }
+      _meshItems = items;
+      _meshPool = RoundRobinPool(_meshItems);
+    }
+
+    // Iris landmark is intentionally pinned to CPU regardless of user
+    // preference: the 64x64 model is below the compute size where GPU
+    // dispatch pays off (CPU runs ~0.50 ms vs ~0.68 ms GPU|CPU on macOS
+    // arm64). The accelerators/precision params are NOT forwarded here.
+    if (irisLandmarkBytes != null && !isIrisReady) {
+      final IrisLandmark left = useCompiledModel
+          ? await IrisLandmark.createCompiledFromBuffer(irisLandmarkBytes)
+          : await IrisLandmark.createFromBuffer(
+              irisLandmarkBytes,
+              performanceConfig: performanceConfig,
+            );
+      final IrisLandmark right;
+      try {
+        right = useCompiledModel
+            ? await IrisLandmark.createCompiledFromBuffer(irisLandmarkBytes)
+            : await IrisLandmark.createFromBuffer(
+                irisLandmarkBytes,
+                performanceConfig: performanceConfig,
+              );
+      } catch (_) {
+        left.dispose();
+        rethrow;
+      }
+      _irisLeft?.dispose();
+      _irisRight?.dispose();
+      _irisLeft = left;
+      _irisRight = right;
+    }
+
+    // Blendshape classification (smile / eye-open). Like iris, this is a
+    // small model pinned to the CPU regardless of user preference: a
+    // 292-in / 52-out MLP is well below the GPU-dispatch payoff threshold.
+    if (faceBlendshapesBytes != null && _blendshapes == null) {
+      _blendshapes = useCompiledModel
+          ? await FaceBlendshapesModel.createCompiledFromBuffer(
+              faceBlendshapesBytes,
+            )
+          : await FaceBlendshapesModel.createFromBuffer(faceBlendshapesBytes);
+    }
+
+    if (embeddingBytes != null && _embedding == null) {
+      _embedding = useCompiledModel
+          ? await FaceEmbedding.createCompiledFromBuffer(
+              embeddingBytes,
+              accelerators: accelerators,
+              precision: precision,
+            )
+          : await FaceEmbedding.createFromBuffer(
+              embeddingBytes,
+              performanceConfig: performanceConfig,
+            );
     }
   }
 
@@ -407,44 +465,51 @@ class _FaceDetectorCore {
       throw StateError('Face must have left and right eye landmarks');
     }
 
-    return getFaceEmbeddingFromEyesDirect(leftEye, rightEye, image);
+    return getFaceEmbeddingFromLandmarksDirect(
+      leftEye,
+      rightEye,
+      landmarks.noseTip,
+      landmarks.mouth,
+      image,
+    );
   }
 
-  /// Generates a face embedding from just the two eye landmark points (in
-  /// absolute pixels, iris-refined when the source face had iris data).
+  /// Generates a face embedding from the face's eye, nose tip and mouth
+  /// landmark points (in absolute pixels; eyes are iris-refined when the
+  /// source face had iris data).
   ///
-  /// The embedding alignment consumes nothing else from a [Face], so the RPC
-  /// protocol ships these four doubles instead of serializing the whole face
-  /// (mesh and iris included) across the isolate boundary.
-  Future<Float32List> getFaceEmbeddingFromEyesDirect(
+  /// The face is aligned with [computeEmbeddingTransform]: a 4-point fit
+  /// when [noseTip] and [mouth] are given, else the exact 2-point fit on the
+  /// eyes. The embedding alignment consumes nothing else from a [Face], so
+  /// the RPC protocol ships these eight doubles instead of serializing the
+  /// whole face (mesh and iris included) across the isolate boundary.
+  Future<Float32List> getFaceEmbeddingFromLandmarksDirect(
     Point leftEye,
     Point rightEye,
+    Point? noseTip,
+    Point? mouth,
     cv.Mat image,
   ) async {
-    if (_embedding == null) {
+    final FaceEmbedding? embedding = _embedding;
+    if (embedding == null) {
       throw StateError('Embedding model not initialized.');
     }
 
-    final alignment = computeEmbeddingAlignment(
+    final List<double> transform = computeEmbeddingTransform(
       leftEye: leftEye,
       rightEye: rightEye,
+      noseTip: noseTip,
+      mouth: mouth,
+      outputSize: embedding.inputWidth,
     );
-
-    final cv.Mat? faceCrop = extractAlignedSquare(
+    final cv.Mat faceCrop = _warpAffineSquare(
       image,
-      alignment.cx,
-      alignment.cy,
-      alignment.size,
-      -alignment.theta,
-      outSize: _embedding!.inputWidth,
+      transform,
+      embedding.inputWidth,
     );
-
-    if (faceCrop == null) {
-      throw StateError('Failed to extract aligned face crop for embedding');
-    }
 
     try {
-      return await _embeddingLock.run(() => _embedding!.call(faceCrop));
+      return await _embeddingLock.run(() => embedding.call(faceCrop));
     } finally {
       faceCrop.dispose();
     }

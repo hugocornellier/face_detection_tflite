@@ -7,7 +7,7 @@ part of 'native/face_native_lib.dart';
 /// - Face detection with 6 keypoints (eyes, nose, mouth, tragions)
 /// - 468-point face mesh for detailed facial geometry
 /// - Iris landmark detection with 76 points per eye (71 eye mesh + 5 iris keypoints)
-/// - Face embedding for identity vectors (192-dimensional)
+/// - Face embedding for identity vectors (256-dimensional)
 ///
 /// All inference runs in a background isolate, ensuring the UI thread is never
 /// blocked during detection.
@@ -41,8 +41,10 @@ part of 'native/face_native_lib.dart';
 /// ## Lifecycle
 ///
 /// 1. Create instance with `FaceDetector()`
-/// 2. Call [initialize] to load TensorFlow Lite models
-/// 3. Check [isReady] to verify models are loaded
+/// 2. Call [initialize] to load the detection model (the mesh, iris,
+///    blendshape and embedding models load on the first call that needs
+///    them)
+/// 3. Check [isReady] to verify the detector is initialized
 /// 4. Call [detectFacesFromBytes] to analyze images
 /// 5. Call [dispose] when done to free resources
 ///
@@ -61,7 +63,7 @@ class FaceDetector {
   ///
   /// Downstream caches should include this value in their lookup key so
   /// stored results are ignored after an upgrade that changes behavior.
-  static const String modelVersion = '1.1.1';
+  static const String modelVersion = '2.0.0';
 
   /// Creates a new face detector instance.
   ///
@@ -72,6 +74,12 @@ class FaceDetector {
   ///
   /// Convenience factory that combines [FaceDetector.new] and [initialize].
   /// Accepts the same parameters as [initialize].
+  ///
+  /// [models] says where the model files come from. Null uses
+  /// [FaceModels.bundled]: the files the app bundled with
+  /// `dart run face_detection_tflite:download_models`. Only the files this
+  /// configuration needs ([modelFilesFor]) are loaded. A file that cannot be
+  /// loaded throws a [FaceModelException].
   ///
   /// Example:
   /// ```dart
@@ -98,9 +106,11 @@ class FaceDetector {
     // Web-only knobs; accepted here for API parity but ignored on native.
     bool useLiteRt = false,
     String liteRtAccelerator = 'auto',
+    FaceModels? models,
   }) async {
     final detector = FaceDetector();
     await detector.initialize(
+      models: models,
       model: model,
       performanceConfig: performanceConfig,
       meshPoolSize: meshPoolSize,
@@ -120,6 +130,13 @@ class FaceDetector {
 
   _FaceDetectorWorker? _worker;
   IsolateRpcClient? _segmentationRpc;
+  FaceModels _models = FaceModels.bundled();
+  Future<void>? _meshLoad;
+  Future<void>? _fullLoad;
+  Future<void>? _embeddingLoad;
+  bool _meshLoaded = false;
+  bool _fullLoaded = false;
+  bool _embeddingLoaded = false;
   bool _segmentationInitialized = false;
   bool _useCompiledModel = false;
   Set<Accelerator> _accelerators = const {Accelerator.gpu, Accelerator.cpu};
@@ -204,24 +221,121 @@ class FaceDetector {
     ),
   );
 
-  /// Returns true if all models are loaded and ready for inference.
+  /// Returns true once [initialize] has loaded the detection model.
   ///
-  /// You must call [initialize] before this returns true.
+  /// The mesh, iris and blendshape models load on the first `standard` or
+  /// `full` detection, and the embedding model on the first embedding call.
   bool get isReady => _worker?.isReady ?? false;
 
-  /// Returns true if the embedding model is loaded and ready.
+  /// Returns true once the embedding model is loaded.
   ///
-  /// All models load together, so this is equivalent to [isReady].
-  bool get isEmbeddingReady => isReady;
+  /// The embedding model loads on the first embedding call (for example
+  /// [getFaceEmbedding]), so this is false until then.
+  bool get isEmbeddingReady => isReady && _embeddingLoaded;
+
+  /// The model files a detector with these options loads. Pass the list as
+  /// `allowedModels` to [FaceModels.download] or
+  /// [FaceModels.bundledThenDownload] to allow nothing else, or bundle only
+  /// these files.
+  ///
+  /// [mode] is the most detailed [FaceDetectionMode] the app uses: `fast`
+  /// needs the detection model only, `standard` adds the face mesh, `full`
+  /// adds the iris and blendshape models. [withEmbedding] adds the face
+  /// embedding model (native platforms only).
+  static List<String> modelFilesFor({
+    FaceDetectionModel model = FaceDetectionModel.backCamera,
+    FaceDetectionMode mode = FaceDetectionMode.full,
+    bool withSegmentation = false,
+    SegmentationModel segmentationModel = SegmentationModel.general,
+    bool withEmbedding = false,
+  }) => faceModelFilesFor(
+    model: model,
+    mode: mode,
+    withSegmentation: withSegmentation,
+    segmentationModel: segmentationModel,
+    withEmbedding: withEmbedding,
+  );
+
+  /// Loads the models [mode] needs that are not loaded yet. Concurrent calls
+  /// share one load; a failed load is retried by the next call.
+  Future<void> _ensureMode(FaceDetectionMode mode) async {
+    if (mode == FaceDetectionMode.fast) return;
+    if (!_meshLoaded) {
+      final Future<void> load = _meshLoad ??= _loadModels(<String>[
+        kFaceLandmarkModel,
+      ], () => _meshLoaded = true);
+      try {
+        await load;
+      } catch (_) {
+        if (identical(_meshLoad, load)) _meshLoad = null;
+        rethrow;
+      }
+    }
+    if (mode == FaceDetectionMode.full && !_fullLoaded) {
+      final Future<void> load = _fullLoad ??= _loadModels(<String>[
+        kIrisLandmarkModel,
+        kFaceBlendshapesModel,
+      ], () => _fullLoaded = true);
+      try {
+        await load;
+      } catch (_) {
+        if (identical(_fullLoad, load)) _fullLoad = null;
+        rethrow;
+      }
+    }
+  }
+
+  /// Loads the embedding model if it is not loaded yet. Concurrent calls
+  /// share one load; a failed load is retried by the next call.
+  Future<void> _ensureEmbedding() async {
+    if (_embeddingLoaded) return;
+    final Future<void> load = _embeddingLoad ??= _loadModels(<String>[
+      kEmbeddingModel,
+    ], () => _embeddingLoaded = true);
+    try {
+      await load;
+    } catch (_) {
+      if (identical(_embeddingLoad, load)) _embeddingLoad = null;
+      rethrow;
+    }
+  }
+
+  /// Reads [files] from the model source on this isolate and builds them in
+  /// the detection isolate, then calls [onLoaded].
+  Future<void> _loadModels(List<String> files, void Function() onLoaded) async {
+    final _FaceDetectorWorker? worker = _worker;
+    if (worker == null) {
+      throw StateError(
+        'FaceDetector not initialized. Call initialize() before using.',
+      );
+    }
+    final List<Uint8List> bytes = await Future.wait(files.map(_models.load));
+    final Map<String, dynamic> fields = <String, dynamic>{};
+    for (int i = 0; i < files.length; i++) {
+      fields[files[i]] = TransferableTypedData.fromList([bytes[i]]);
+    }
+    await worker.sendRequest<Object?>('loadModels', fields);
+    // A dispose() during the load leaves nothing to mark as loaded.
+    if (identical(_worker, worker)) onLoaded();
+  }
 
   /// Returns true if the segmentation model is loaded and ready.
   bool get isSegmentationReady => _segmentationInitialized;
 
-  /// Loads the face detection, face mesh, iris landmark, and embedding models
-  /// and prepares the interpreters for inference in a background isolate.
+  /// Loads the face detection model (and the segmentation model with
+  /// [withSegmentation]) and prepares it for inference in a background
+  /// isolate. The face mesh, iris and blendshape models load on the first
+  /// `standard` or `full` detection, and the embedding model on the first
+  /// embedding call.
   ///
   /// This must be called before running any detections.
   /// Calling [initialize] twice without [dispose] throws [StateError].
+  ///
+  /// [models] says where the model files come from. Null uses
+  /// [FaceModels.bundled]: the files the app bundled with
+  /// `dart run face_detection_tflite:download_models`. Only the files this
+  /// configuration needs ([modelFilesFor]) are loaded. A file that cannot be
+  /// loaded throws a [FaceModelException].
   ///
   /// The [model] argument specifies which detection model variant to load
   /// (for example, `FaceDetectionModel.backCamera`).
@@ -311,6 +425,7 @@ class FaceDetector {
     // Web-only knobs; accepted here for API parity but ignored on native.
     bool useLiteRt = false,
     String liteRtAccelerator = 'auto',
+    FaceModels? models,
   }) async {
     if (isReady) {
       throw StateError('FaceDetector already initialized');
@@ -335,48 +450,24 @@ class FaceDetector {
       maxMissedFrames: maxMissedFrames,
     );
 
+    registerFaceModelNotice();
+    final FaceModels provider = models ?? FaceModels.bundled();
     final worker = _FaceDetectorWorker();
     IsolateRpcClient? segmentationRpc;
 
     try {
-      final faceDetectionPath =
-          'packages/face_detection_tflite/assets/models/${faceDetectionModelFile(model)}';
-      const faceLandmarkPath =
-          'packages/face_detection_tflite/assets/models/$kFaceLandmarkModel';
-      const irisLandmarkPath =
-          'packages/face_detection_tflite/assets/models/$kIrisLandmarkModel';
-      const embeddingPath =
-          'packages/face_detection_tflite/assets/models/$kEmbeddingModel';
-      const faceBlendshapesPath =
-          'packages/face_detection_tflite/assets/models/$kFaceBlendshapesModel';
-
-      final assetFutures = [
-        rootBundle.load(faceDetectionPath),
-        rootBundle.load(faceLandmarkPath),
-        rootBundle.load(irisLandmarkPath),
-        rootBundle.load(embeddingPath),
-        rootBundle.load(faceBlendshapesPath),
-      ];
-
-      if (withSegmentation) {
-        final effectiveSegModel =
-            segmentationConfig?.model ?? SegmentationModel.general;
-        final segModelFile = segmentationModelFile(effectiveSegModel);
-        assetFutures.add(
-          rootBundle.load(
-            'packages/face_detection_tflite/assets/models/$segModelFile',
+      final List<Uint8List> results = await Future.wait(<Future<Uint8List>>[
+        provider.load(faceDetectionModelFile(model)),
+        if (withSegmentation)
+          provider.load(
+            segmentationModelFile(
+              segmentationConfig?.model ?? SegmentationModel.general,
+            ),
           ),
-        );
-      }
-
-      final results = await Future.wait(assetFutures);
+      ]);
 
       await worker.initialize(
-        faceDetectionBytes: results[0].buffer.asUint8List(),
-        faceLandmarkBytes: results[1].buffer.asUint8List(),
-        irisLandmarkBytes: results[2].buffer.asUint8List(),
-        embeddingBytes: results[3].buffer.asUint8List(),
-        faceBlendshapesBytes: results[4].buffer.asUint8List(),
+        faceDetectionBytes: results[0],
         model: model,
         performanceConfig: performanceConfig,
         meshPoolSize: meshPoolSize,
@@ -388,8 +479,8 @@ class FaceDetector {
         minFacePresenceConfidence: minFacePresenceConfidence,
       );
 
-      if (withSegmentation && results.length > 5) {
-        final segBytes = results[5].buffer.asUint8List();
+      if (withSegmentation) {
+        final segBytes = results[1];
         final config = segmentationConfig ?? SegmentationConfig.safe;
         segmentationRpc = IsolateRpcClient();
         await _spawnSegmentationIsolate(
@@ -400,6 +491,7 @@ class FaceDetector {
         _segmentationInitialized = true;
       }
 
+      _models = provider;
       _worker = worker;
       _segmentationRpc = segmentationRpc;
     } catch (e) {
@@ -421,6 +513,10 @@ class FaceDetector {
   ///
   /// [config]: Segmentation configuration. If null, uses [SegmentationConfig.safe].
   ///
+  /// [models] says where the model file comes from; null uses the source
+  /// given to [initialize]. A file that cannot be loaded throws a
+  /// [FaceModelException].
+  ///
   /// Throws [SegmentationException] on model load failure.
   ///
   /// Example:
@@ -435,6 +531,7 @@ class FaceDetector {
     SegmentationConfig? config,
     Set<Accelerator>? accelerators,
     Precision? precision,
+    FaceModels? models,
   }) async {
     _requireReady();
     if (_segmentationInitialized) return;
@@ -443,13 +540,12 @@ class FaceDetector {
     final effectiveConfig = config ?? SegmentationConfig.safe;
     final segModelFile = segmentationModelFile(effectiveConfig.model);
     final segmentationRpc = IsolateRpcClient();
-    final data = await rootBundle.load(
-      'packages/face_detection_tflite/assets/models/$segModelFile',
-    );
+    registerFaceModelNotice();
+    final Uint8List data = await (models ?? _models).load(segModelFile);
     try {
       await _spawnSegmentationIsolate(
         rpc: segmentationRpc,
-        modelBytes: data.buffer.asUint8List(),
+        modelBytes: data,
         config: effectiveConfig,
       );
       _segmentationRpc = segmentationRpc;
@@ -488,6 +584,7 @@ class FaceDetector {
     Uint8List imageBytes,
     FaceDetectionMode mode,
   ) async {
+    await _ensureMode(mode);
     final List<dynamic> result;
     try {
       result = await _sendDetectionRequest<List<dynamic>>('detect', {
@@ -594,6 +691,7 @@ class FaceDetector {
   }) async {
     _requireReady();
     return _runTrackedDetection(() async {
+      await _ensureMode(mode);
       final List<dynamic> result = await _sendDetectionRequest<List<dynamic>>(
         'detectMat',
         {
@@ -624,6 +722,7 @@ class FaceDetector {
   }) async {
     _requireReady();
     return _runTrackedDetection(() async {
+      await _ensureMode(mode);
       final List<dynamic> result = await _sendDetectionRequest<List<dynamic>>(
         'detectCameraFrame',
         _cameraFrameFields(frame, {'mode': mode.name, 'maxDim': maxDim}),
@@ -683,34 +782,51 @@ class FaceDetector {
   /// final embedding = await detector.getFaceEmbedding(faces.first, imageBytes);
   ///
   /// final similarity = FaceDetector.compareFaces(embedding, referenceEmbedding);
-  /// if (similarity > 0.6) print('Same person!');
+  /// if (similarity > 0.34) print('Same person!');
   /// ```
+  ///
+  /// The first embedding call loads the embedding model.
   Future<Float32List> getFaceEmbedding(Face face, Uint8List imageBytes) async {
     _requireReady();
+    final Float64List landmarks = _embeddingLandmarksPayload(face);
+    await _ensureEmbedding();
     final Object? result = await _sendDetectionRequest<Object?>('embedding', {
       'bytes': TransferableTypedData.fromList([imageBytes]),
-      'eyes': _embeddingEyesPayload(face),
+      'landmarks': landmarks,
     });
     return result as Float32List;
   }
 
-  /// Packs the two eye landmark points of [face] for the embedding RPC.
+  /// Packs the landmark points the embedding alignment uses for the RPC:
+  /// left eye, right eye, nose tip and mouth centre, as eight doubles
+  /// (x, y each). A missing nose tip or mouth is sent as NaN, and the
+  /// alignment then falls back to the two eyes.
   ///
-  /// The embedding alignment consumes only these two points (iris-refined
-  /// when the face has iris data, exactly what `face.landmarks` reports), so
-  /// sending four doubles avoids serializing the full face, mesh and iris
-  /// included, across the isolate boundary.
+  /// The alignment consumes only these points (eyes iris-refined when the
+  /// face has iris data, exactly what `face.landmarks` reports), so sending
+  /// eight doubles avoids serializing the full face, mesh and iris included,
+  /// across the isolate boundary.
   ///
-  /// Throws [StateError] when the face has no eye landmarks, matching the
-  /// error previously raised inside the isolate.
-  static Float64List _embeddingEyesPayload(Face face) {
+  /// Throws [StateError] when the face has no eye landmarks.
+  static Float64List _embeddingLandmarksPayload(Face face) {
     final landmarks = face.landmarks;
     final leftEye = landmarks.leftEye;
     final rightEye = landmarks.rightEye;
     if (leftEye == null || rightEye == null) {
       throw StateError('Face must have left and right eye landmarks');
     }
-    return Float64List.fromList([leftEye.x, leftEye.y, rightEye.x, rightEye.y]);
+    final noseTip = landmarks.noseTip;
+    final mouth = landmarks.mouth;
+    return Float64List.fromList([
+      leftEye.x,
+      leftEye.y,
+      rightEye.x,
+      rightEye.y,
+      noseTip?.x ?? double.nan,
+      noseTip?.y ?? double.nan,
+      mouth?.x ?? double.nan,
+      mouth?.y ?? double.nan,
+    ]);
   }
 
   /// Generates a face embedding from an image file at [path].
@@ -743,6 +859,8 @@ class FaceDetector {
     int matType = 16,
   }) async {
     _requireReady();
+    final Float64List landmarks = _embeddingLandmarksPayload(face);
+    await _ensureEmbedding();
     final Object? result = await _sendDetectionRequest<Object?>(
       'embeddingMat',
       {
@@ -750,7 +868,7 @@ class FaceDetector {
         'width': width,
         'height': height,
         'matType': matType,
-        'eyes': _embeddingEyesPayload(face),
+        'landmarks': landmarks,
       },
     );
     return result as Float32List;
@@ -791,29 +909,28 @@ class FaceDetector {
     Uint8List imageBytes,
   ) async {
     _requireReady();
-    // Four doubles per face. A face whose eye landmarks are unavailable is
-    // marked with a NaN quad and comes back as a null entry, matching the
-    // previous behavior where the per-face failure happened in the isolate.
-    final Float64List eyes = Float64List(faces.length * 4);
+    // Eight doubles per face. A face whose eye landmarks are unavailable is
+    // marked with a NaN block and comes back as a null entry.
+    final Float64List landmarks = Float64List(faces.length * 8);
     for (int i = 0; i < faces.length; i++) {
       try {
-        eyes.setRange(i * 4, i * 4 + 4, _embeddingEyesPayload(faces[i]));
+        landmarks.setRange(
+          i * 8,
+          i * 8 + 8,
+          _embeddingLandmarksPayload(faces[i]),
+        );
       } catch (_) {
         // Preserve the batch API's per-face failure contract for malformed
         // caller-constructed Face objects as well as missing image metadata.
-        // The previous isolate-side implementation caught every per-face
-        // extraction failure and returned null for that entry.
-        eyes[i * 4] = double.nan;
-        eyes[i * 4 + 1] = double.nan;
-        eyes[i * 4 + 2] = double.nan;
-        eyes[i * 4 + 3] = double.nan;
+        landmarks.fillRange(i * 8, i * 8 + 8, double.nan);
       }
     }
+    await _ensureEmbedding();
     final List<dynamic> result = await _sendDetectionRequest<List<dynamic>>(
       'embeddings',
       {
         'bytes': TransferableTypedData.fromList([imageBytes]),
-        'eyes': eyes,
+        'landmarks': landmarks,
       },
     );
     return result.map((dynamic item) => item as Float32List?).toList();
@@ -823,10 +940,13 @@ class FaceDetector {
   ///
   /// Result ranges from -1 (completely different) to 1 (identical).
   ///
-  /// Typical thresholds:
-  /// - > 0.6: Very likely the same person
-  /// - > 0.5: Probably the same person
-  /// - < 0.3: Different people
+  /// Thresholds for this package's embeddings (measured on LFW and AgeDB-30):
+  /// - > 0.34: same person, with about 1 false match in 1,000
+  ///   different-person pairs on LFW (FAR 1e-3). A good default.
+  /// - > 0.27 (LFW) or > 0.22 (AgeDB-30, large age gaps): the thresholds with
+  ///   the best overall accuracy, at the cost of more false matches.
+  ///
+  /// Embeddings from 6.x (192 values) cannot be compared with these.
   static double compareFaces(Float32List a, Float32List b) =>
       FaceEmbedding.cosineSimilarity(a, b);
 
@@ -834,9 +954,9 @@ class FaceDetector {
   ///
   /// Lower distance means more similar faces.
   ///
-  /// Typical thresholds for normalized embeddings:
-  /// - < 0.6: Very likely the same person
-  /// - > 1.0: Different people
+  /// For L2-normalized embeddings the distance is `sqrt(2 - 2 * cosine)`,
+  /// so the [compareFaces] thresholds 0.34, 0.27 and 0.22 correspond to
+  /// distances below 1.15, 1.21 and 1.25.
   static double faceDistance(Float32List a, Float32List b) =>
       FaceEmbedding.euclideanDistance(a, b);
 
@@ -1072,6 +1192,12 @@ class FaceDetector {
     _segmentationRpc = null;
     _segmentationInitialized = false;
     _worker = null;
+    _meshLoad = null;
+    _fullLoad = null;
+    _embeddingLoad = null;
+    _meshLoaded = false;
+    _fullLoaded = false;
+    _embeddingLoaded = false;
     _tracking.configure(enabled: false);
 
     await segmentationRpc?.disposeGracefully(disposeOp: 'dispose');
@@ -1303,6 +1429,9 @@ class FaceDetector {
     required String segmentOp,
     required Map<String, dynamic> segmentFields,
   }) async {
+    await _ensureMode(
+      FaceDetectionMode.values.byName(detectFields['mode'] as String),
+    );
     final detectionStopwatch = Stopwatch()..start();
     final segmentationStopwatch = Stopwatch()..start();
     final results = await Future.wait([
@@ -1338,16 +1467,6 @@ class FaceDetector {
       final faceDetectionBytes = data.faceDetectionBytes
           .materialize()
           .asUint8List();
-      final faceLandmarkBytes = data.faceLandmarkBytes
-          .materialize()
-          .asUint8List();
-      final irisLandmarkBytes = data.irisLandmarkBytes
-          .materialize()
-          .asUint8List();
-      final faceBlendshapesBytes = data.faceBlendshapesBytes
-          .materialize()
-          .asUint8List();
-      final embeddingBytes = data.embeddingBytes.materialize().asUint8List();
 
       final model = FaceDetectionModel.values.firstWhere(
         (m) => m.name == data.modelName,
@@ -1364,10 +1483,6 @@ class FaceDetector {
       core = _FaceDetectorCore();
       await core.initializeFromBuffers(
         faceDetectionBytes: faceDetectionBytes,
-        faceLandmarkBytes: faceLandmarkBytes,
-        irisLandmarkBytes: irisLandmarkBytes,
-        faceBlendshapesBytes: faceBlendshapesBytes,
-        embeddingBytes: embeddingBytes,
         model: model,
         performanceConfig: PerformanceConfig(
           mode: performanceMode,
@@ -1449,28 +1564,65 @@ class FaceDetector {
       }
     }
 
+    // Embeds the face whose eight landmark doubles start at [offset] in
+    // [lm] (see FaceDetector._embeddingLandmarksPayload).
+    Future<Float32List> embedAt(
+      _FaceDetectorCore c,
+      cv.Mat mat,
+      Float64List lm,
+      int offset,
+    ) {
+      Point? optionalPoint(int i) =>
+          lm[i].isNaN || lm[i + 1].isNaN ? null : Point(lm[i], lm[i + 1]);
+      return c.getFaceEmbeddingFromLandmarksDirect(
+        Point(lm[offset], lm[offset + 1]),
+        Point(lm[offset + 2], lm[offset + 3]),
+        optionalPoint(offset + 4),
+        optionalPoint(offset + 6),
+        mat,
+      );
+    }
+
     Future<Object?> runEmbed(
       _FaceDetectorCore c,
       cv.Mat mat,
-      Float64List eyes, {
+      Float64List landmarks, {
       bool disposeMat = true,
     }) async {
       try {
         // Float32List crosses the SendPort as typed data (no boxing).
-        return await c.getFaceEmbeddingFromEyesDirect(
-          Point(eyes[0], eyes[1]),
-          Point(eyes[2], eyes[3]),
-          mat,
-        );
+        return await embedAt(c, mat, landmarks, 0);
       } finally {
         if (disposeMat) mat.dispose();
       }
+    }
+
+    Uint8List? modelBytes(Map message, String file) {
+      final Object? data = message[file];
+      return data is TransferableTypedData
+          ? data.materialize().asUint8List()
+          : null;
     }
 
     serveIsolateRpc(
       mainSendPort: mainSendPort,
       receivePort: workerReceivePort,
       handlers: {
+        'loadModels': (message) async {
+          final c = core;
+          if (c == null) {
+            throw IsolateRpcExactError(
+              'FaceDetectorCore not initialized in isolate',
+            );
+          }
+          await c.loadModels(
+            faceLandmarkBytes: modelBytes(message, kFaceLandmarkModel),
+            irisLandmarkBytes: modelBytes(message, kIrisLandmarkModel),
+            faceBlendshapesBytes: modelBytes(message, kFaceBlendshapesModel),
+            embeddingBytes: modelBytes(message, kEmbeddingModel),
+          );
+          return null;
+        },
         'detect': (message) {
           final c = core;
           if (c == null) {
@@ -1523,7 +1675,7 @@ class FaceDetector {
           return runEmbed(
             c,
             mat,
-            message['eyes'] as Float64List,
+            message['landmarks'] as Float64List,
             disposeMat: false,
           );
         },
@@ -1535,7 +1687,7 @@ class FaceDetector {
           return runEmbed(
             c,
             _matFromMessage(message, _extractBytes(message)),
-            message['eyes'] as Float64List,
+            message['landmarks'] as Float64List,
           );
         },
         'embeddings': (message) async {
@@ -1543,29 +1695,23 @@ class FaceDetector {
           if (c == null || !c.isEmbeddingReady) {
             throw IsolateRpcExactError('Embedding not initialized in isolate');
           }
-          // Four doubles per face; a NaN-marked quad is a face whose eye
+          // Eight doubles per face; a NaN-marked block is a face whose eye
           // landmarks were unavailable on the main isolate and maps to a
-          // null entry, matching the previous per-face failure behavior.
-          final Float64List eyes = message['eyes'] as Float64List;
+          // null entry, matching the per-face failure behavior.
+          final Float64List landmarks = message['landmarks'] as Float64List;
           final cv.Mat image = cv.imdecode(
             _extractBytes(message),
             cv.IMREAD_COLOR,
           );
           try {
             final embeddings = <Float32List?>[];
-            for (int i = 0; i + 3 < eyes.length; i += 4) {
-              if (eyes[i].isNaN) {
+            for (int i = 0; i + 7 < landmarks.length; i += 8) {
+              if (landmarks[i].isNaN) {
                 embeddings.add(null);
                 continue;
               }
               try {
-                embeddings.add(
-                  await c.getFaceEmbeddingFromEyesDirect(
-                    Point(eyes[i], eyes[i + 1]),
-                    Point(eyes[i + 2], eyes[i + 3]),
-                    image,
-                  ),
-                );
+                embeddings.add(await embedAt(c, image, landmarks, i));
               } catch (_) {
                 embeddings.add(null);
               }
@@ -1836,10 +1982,6 @@ class _FaceDetectorWorker extends IsolateWorkerBase {
 
   Future<void> initialize({
     required Uint8List faceDetectionBytes,
-    required Uint8List faceLandmarkBytes,
-    required Uint8List irisLandmarkBytes,
-    required Uint8List embeddingBytes,
-    required Uint8List faceBlendshapesBytes,
     required FaceDetectionModel model,
     required PerformanceConfig performanceConfig,
     required int meshPoolSize,
@@ -1858,16 +2000,6 @@ class _FaceDetectorWorker extends IsolateWorkerBase {
           faceDetectionBytes: TransferableTypedData.fromList([
             faceDetectionBytes,
           ]),
-          faceLandmarkBytes: TransferableTypedData.fromList([
-            faceLandmarkBytes,
-          ]),
-          irisLandmarkBytes: TransferableTypedData.fromList([
-            irisLandmarkBytes,
-          ]),
-          faceBlendshapesBytes: TransferableTypedData.fromList([
-            faceBlendshapesBytes,
-          ]),
-          embeddingBytes: TransferableTypedData.fromList([embeddingBytes]),
           modelName: model.name,
           performanceModeName: performanceConfig.mode.name,
           numThreads: performanceConfig.numThreads,

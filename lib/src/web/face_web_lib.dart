@@ -13,6 +13,7 @@ export '../shared/blendshape_input.dart'
 export '../shared/face_model_config.dart'
     show kDefaultMinFacePresenceConfidence, kDefaultMaxMissedFrames;
 export 'face_detector_web.dart' show FaceDetector, WebDetectTimings;
+export '../model_loading/face_detection_tflite_model_loading.dart';
 
 // Subset of flutter_litert helpers that user code may rely on.
 export 'package:flutter_litert/flutter_litert.dart'

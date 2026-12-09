@@ -23,7 +23,7 @@ void main() {
   group('Golden A: model-only I/O vs official MediaPipe testdata', () {
     test('reproduces face_blendshapes_out from face_blendshapes_in', () async {
       final ByteData data = await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/face_blendshapes.tflite',
+        'assets/face_detection_tflite/models/face_blendshapes.tflite',
       );
       final FaceBlendshapesModel model =
           await FaceBlendshapesModel.createFromBuffer(
@@ -163,7 +163,7 @@ void main() {
 
     test('shut-eye landmarks yield high eyeBlink (low eye-open)', () async {
       final ByteData data = await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/face_blendshapes.tflite',
+        'assets/face_detection_tflite/models/face_blendshapes.tflite',
       );
       final FaceBlendshapesModel model =
           await FaceBlendshapesModel.createFromBuffer(

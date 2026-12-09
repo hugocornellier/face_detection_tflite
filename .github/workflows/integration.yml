@@ -61,14 +61,33 @@ jobs:
       # dart2js instead of the VM, which is where JS number semantics (no
       # separate int type) would diverge from the host run.
       - name: Run web unit tests in headless Chrome
+        timeout-minutes: 15
         run: >-
           flutter test --platform chrome
           test/web_detection_decode_test.dart
           test/face_tracking_test.dart
+          test/model_loading/
+          test/face_detection_tflite_models_test.dart
 
       - name: Install web example dependencies
         working-directory: example_web
         run: flutter pub get
+
+      # The package no longer ships its models: the app bundles the ones its
+      # code uses (mode A, auto). The cache key follows the model manifest.
+      - name: Cache example_web models
+        uses: actions/cache@v6
+        with:
+          path: example_web/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example_web-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_manifest.dart') }}
+
+      - name: Download example_web models (mode A, auto)
+        working-directory: example_web
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          dart run face_detection_tflite:download_models
+          test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 11
 
       # Real end-to-end detection in a WebDriver-controlled Chrome, covering
       # lib/src/web/face_detector_web.dart: model assets through rootBundle,
@@ -94,6 +113,32 @@ jobs:
             || { cat build/integration_response_data.json || true; exit 1; }
           cat build/integration_response_data.json || true
 
+      # Model loading in a real browser (test_harness/model_loading_web): every
+      # mode, the error reasons, host fallback and CORS on the default web
+      # hosts. It bundles one file (mode B) and downloads the rest.
+      - name: Install model-loading web harness dependencies
+        working-directory: test_harness/model_loading_web
+        run: flutter pub get
+
+      - name: Bundle one model in the harness (--models)
+        working-directory: test_harness/model_loading_web
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          dart run face_detection_tflite:download_models --models intel0095_float32.tflite
+          test "$(ls assets/face_detection_tflite/models/*.tflite)" = "assets/face_detection_tflite/models/intel0095_float32.tflite"
+
+      - name: Run web model-loading integration test (chromedriver)
+        working-directory: test_harness/model_loading_web
+        timeout-minutes: 20
+        run: |
+          pgrep -f "chromedriver --port=4444" >/dev/null || { "$CHROMEWEBDRIVER/chromedriver" --port=4444 & sleep 2; }
+          flutter drive --profile \
+            --driver=test_driver/integration_test.dart \
+            --target=integration_test/model_loading_web_test.dart \
+            -d web-server --browser-name=chrome \
+            || { cat build/integration_response_data.json || true; exit 1; }
+
   integration-macos:
     name: Integration macOS (${{ matrix.flutter-channel }})
     runs-on: macos-15
@@ -115,6 +160,22 @@ jobs:
         run: flutter pub get
         working-directory: example
 
+      # The package no longer ships its models: the app bundles the ones its
+      # code uses (mode A, auto). The cache key follows the model manifest.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_manifest.dart') }}
+
+      - name: Download example models (mode A, auto)
+        working-directory: example
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          dart run face_detection_tflite:download_models
+          test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
+
       # Due to a Flutter macOS test runner bug, tests must be run one file
       # at a time with a process kill between runs. Running them together
       # causes "Failed to foreground app" / "Error waiting for a debug
@@ -127,6 +188,7 @@ jobs:
             opencv_helpers_test.dart
             performance_config_test.dart
             face_detection_integration_test.dart
+            model_loading_integration_test.dart
             face_tracking_integration_test.dart
             blendshapes_integration_test.dart
             face_contours_integration_test.dart
@@ -209,7 +271,7 @@ jobs:
     name: Integration iOS (${{ matrix.flutter-channel }})
     runs-on: macos-15
     continue-on-error: ${{ matrix.flutter-channel == 'beta' }}
-    timeout-minutes: 180
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
@@ -235,6 +297,22 @@ jobs:
         run: flutter pub get
         working-directory: example
 
+      # The package no longer ships its models: the app bundles the ones its
+      # code uses (mode A, auto). The cache key follows the model manifest.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_manifest.dart') }}
+
+      - name: Download example models (mode A, auto)
+        working-directory: example
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          dart run face_detection_tflite:download_models
+          test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
+
       - name: Boot iOS simulator
         run: |
           UDID=$(xcrun simctl list devices available --json | python3 -c "
@@ -253,15 +331,16 @@ jobs:
         working-directory: example
         run: |
           set +e
+          for test_file in face_detection_integration_test.dart model_loading_integration_test.dart; do
           attempt_timeout=2400
           max=5
           poll=5
           ok=0
           for attempt in $(seq 1 "$max"); do
-            log="$RUNNER_TEMP/ios-attempt-$attempt.log"
+            log="$RUNNER_TEMP/ios-$test_file-attempt-$attempt.log"
             rm -f "$log"
-            echo "::group::iOS integration tests (attempt $attempt/$max)"
-            flutter test integration_test/face_detection_integration_test.dart \
+            echo "::group::iOS $test_file (attempt $attempt/$max)"
+            flutter test "integration_test/$test_file" \
               -d "$SIMULATOR_UDID" --timeout 600s > "$log" 2>&1 &
             pid=$!
             verdict=""
@@ -279,7 +358,7 @@ jobs:
             # Authoritative: flutter prints its success summary only when the whole
             # suite passed, so a clean pass in the log wins over any timeout/exit verdict.
             if grep -qaE "([1-9][0-9]* tests? passed|All tests passed)" "$log" && ! grep -qaiE "(unable to start the app|could not build the application|failed to (install|launch|foreground)|error waiting for a debug connection|lost connection to device|no devices found|no supported devices|(^|[^0-9])0 tests? passed|[1-9][0-9]* tests? failed|some tests failed|passed, [1-9][0-9]* failed)" "$log"; then verdict="pass"; fi
-            if [ "$verdict" = "pass" ]; then echo "iOS integration tests passed on attempt $attempt"; ok=1; break; fi
+            if [ "$verdict" = "pass" ]; then echo "iOS $test_file passed on attempt $attempt"; ok=1; break; fi
             if [ "$verdict" = "testfail" ]; then echo "::error::iOS real test failure on attempt $attempt"; exit 1; fi
             echo "::warning::iOS attempt $attempt flaked ($verdict); retrying with a fresh simulator"
             if [ "$attempt" -lt "$max" ]; then
@@ -289,7 +368,8 @@ jobs:
               xcrun simctl bootstatus "$SIMULATOR_UDID" -b
             fi
           done
-          if [ "$ok" -ne 1 ]; then echo "::error::iOS integration tests failed after $max attempts"; exit 1; fi
+          if [ "$ok" -ne 1 ]; then echo "::error::iOS $test_file failed after $max attempts"; exit 1; fi
+          done
 
   integration-android:
     name: Integration Android (${{ matrix.flutter-channel }})
@@ -337,6 +417,22 @@ jobs:
         run: flutter pub get
         working-directory: example
 
+      # The package no longer ships its models: the app bundles the ones its
+      # code uses (mode A, auto). The cache key follows the model manifest.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_manifest.dart') }}
+
+      - name: Download example models (mode A, auto)
+        working-directory: example
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          dart run face_detection_tflite:download_models
+          test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -361,6 +457,7 @@ jobs:
             opencv_helpers_test.dart
             performance_config_test.dart
             face_detection_integration_test.dart
+            model_loading_integration_test.dart
             blendshapes_integration_test.dart
             face_contours_integration_test.dart
             gates_integration_test.dart
@@ -415,6 +512,36 @@ jobs:
           echo "All ${#TEST_FILES[@]} test files passed."
           BASH
           chmod +x "$RUNNER_TEMP/run-android-tests.sh"
+
+      # A corrupt NDK download ("Error reading Zip content") fails the Gradle
+      # build inside the emulator step. Install the NDK first with sdkmanager,
+      # 3 tries, purging a broken download between them (flutter_litert's
+      # scripts/android_sdk_packages.sh). The version is the Flutter SDK's
+      # default (example/android/app/build.gradle.kts uses flutter.ndkVersion).
+      - name: Install the Android NDK (3 tries)
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -u
+          ndk=$(sed -n 's/.*val ndkVersion: String = "\(.*\)".*/\1/p' "$FLUTTER_ROOT/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt")
+          test -n "$ndk"
+          package="ndk;$ndk"
+          sdk=$ANDROID_HOME
+          sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          dir="$sdk/ndk/$ndk"
+          try=1
+          until "$sdkmanager" --install "$package" --channel=0 > /dev/null && [ -e "$dir/package.xml" ]; do
+            if [ "$try" -ge 3 ]; then
+              echo "::error::the Android SDK package $package could not be downloaded in $try tries"
+              exit 1
+            fi
+            echo "::warning::the download of the Android SDK package $package broke off (try $try), downloading it again"
+            rm -rf "$dir" "$sdk"/.temp
+            try=$((try + 1))
+            sleep 10
+          done
+          echo "Android SDK package $package is installed"
 
       - name: Run integration tests on Android emulator (attempt 1)
         id: android1
@@ -517,6 +644,22 @@ jobs:
           key: opencv-native-linux-dartcv4-${{ steps.dartcv4.outputs.version }}-${{ hashFiles('example/pubspec.yaml') }}
           restore-keys: opencv-native-linux-dartcv4-${{ steps.dartcv4.outputs.version }}-
 
+      # The package no longer ships its models: the app bundles the ones its
+      # code uses (mode A, auto). The cache key follows the model manifest.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_manifest.dart') }}
+
+      - name: Download example models (mode A, auto)
+        working-directory: example
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          dart run face_detection_tflite:download_models
+          test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
+
       - name: Start Xvfb
         run: |
           /usr/bin/Xvfb :99 -screen 0 1280x1024x24 -ac +extension GLX +render -noreset &
@@ -535,6 +678,7 @@ jobs:
             opencv_helpers_test.dart
             performance_config_test.dart
             face_detection_integration_test.dart
+            model_loading_integration_test.dart
             blendshapes_integration_test.dart
             face_contours_integration_test.dart
             gates_integration_test.dart
@@ -626,6 +770,22 @@ jobs:
           key: opencv-native-windows-dartcv4-${{ steps.dartcv4.outputs.version }}-${{ hashFiles('example/pubspec.yaml') }}
           restore-keys: opencv-native-windows-dartcv4-${{ steps.dartcv4.outputs.version }}-
 
+      # The package no longer ships its models: the app bundles the ones its
+      # code uses (mode A, auto). The cache key follows the model manifest.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_manifest.dart') }}
+
+      - name: Download example models (mode A, auto)
+        working-directory: example
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          dart run face_detection_tflite:download_models
+          test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
+
       # Windows has the same "Error waiting for a debug connection" bug as
       # macOS when running multiple test files together. Run sequentially.
       - name: Run integration tests (sequential, one file at a time)
@@ -637,6 +797,7 @@ jobs:
             opencv_helpers_test.dart
             performance_config_test.dart
             face_detection_integration_test.dart
+            model_loading_integration_test.dart
             blendshapes_integration_test.dart
             face_contours_integration_test.dart
             gates_integration_test.dart

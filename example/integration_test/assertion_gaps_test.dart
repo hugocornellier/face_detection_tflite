@@ -3,7 +3,7 @@
 /// Integration tests for assertion gaps and under-covered areas.
 ///
 /// Tests cover:
-/// - Embedding dimension validation (192)
+/// - Embedding dimension validation (256)
 /// - FaceEmbedding static methods (cosineSimilarity, euclideanDistance)
 /// - Public constants
 /// - Mixed concurrent detection + segmentation
@@ -30,7 +30,7 @@ void main() {
   Future<bool> checkModels() async {
     try {
       await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/selfie_segmenter.tflite',
+        'assets/face_detection_tflite/models/selfie_segmenter.tflite',
       );
       return true;
     } catch (_) {
@@ -80,16 +80,16 @@ void main() {
           faces.first,
           landmarkBytes,
         );
-        expect(embedding.length, 192);
+        expect(embedding.length, 256);
 
-        print('Embedding length: ${embedding.length} (expected 192)');
+        print('Embedding length: ${embedding.length} (expected 256)');
         detector.dispose();
         print('Test passed');
       },
       timeout: testTimeout,
     );
 
-    test('FaceDetector embedding has exactly 192 elements', () async {
+    test('FaceDetector embedding has exactly 256 elements', () async {
       print('\n--- Testing embedding dimension ---');
       final detector = FaceDetector();
       await detector.initialize();
@@ -101,7 +101,7 @@ void main() {
         faces.first,
         landmarkBytes,
       );
-      expect(embedding.length, 192);
+      expect(embedding.length, 256);
 
       print('Embedding length: ${embedding.length}');
       await detector.dispose();
@@ -185,9 +185,9 @@ void main() {
       print('kMeshPoints = $kMeshPoints');
     }, timeout: testTimeout);
 
-    test('kEmbeddingDimension is 192', () {
-      expect(192, 192);
-      print('kEmbeddingDimension = 192');
+    test('kEmbeddingDimension is 256', () {
+      expect(256, 256);
+      print('kEmbeddingDimension = 256');
     }, timeout: testTimeout);
 
     test('kEmbeddingInputSize is 112', () {

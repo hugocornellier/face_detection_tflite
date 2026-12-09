@@ -3,10 +3,10 @@
 import 'dart:js_interop';
 import 'dart:typed_data';
 
-import 'package:flutter/services.dart';
 import 'package:web/web.dart' as web;
 
 import 'package:flutter_litert/flutter_litert.dart' show rgbaToSignedRgbFloat32;
+import '../../model_loading/face_detection_tflite_models.dart';
 import 'web_model_runner.dart';
 
 /// Iris landmark runner for web. The model emits 76 points per eye (71 eye
@@ -41,13 +41,11 @@ class IrisLandmarkModelWeb {
   int get inputHeight => _inH;
 
   Future<void> initialize({
+    required FaceModels models,
     WebRunnerConfig config = const WebRunnerConfig(),
   }) async {
     if (_initialized) await dispose();
-    const String assetPath =
-        'packages/face_detection_tflite/assets/models/iris_landmark.tflite';
-    final ByteData raw = await rootBundle.load(assetPath);
-    final bytes = raw.buffer.asUint8List();
+    final Uint8List bytes = await models.load('iris_landmark.tflite');
     final runner = await WebModelRunner.create(
       bytes,
       config: config,

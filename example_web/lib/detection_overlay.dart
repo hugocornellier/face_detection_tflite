@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
 
 import 'engine_settings.dart';
+import 'models.dart';
 import 'segmentation_rendering.dart';
 
 /// View types registered once per platform-view, mapped to the canvas that
@@ -176,6 +177,7 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
     try {
       detector = await FaceDetector.create(
         model: model,
+        models: exampleModels,
         useCompiledModel: engine.useCompiledModel,
         liteRtAccelerator: engine.accelerator,
         strictWebGpu: engine.strictWebGpu,

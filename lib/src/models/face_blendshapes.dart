@@ -31,17 +31,24 @@ class FaceBlendshapesModel with _TfliteModelDisposable {
     : _itp = null,
       _compiledModel = compiledModel;
 
-  /// Creates and initializes the model from package assets.
+  /// Creates and initializes the model.
   ///
   /// For full pipeline use, prefer the high-level [FaceDetector] with
   /// [FaceDetectionMode.full], which loads and runs this model for you.
+  ///
+  /// [models] says where the model file comes from. Null uses
+  /// [FaceModels.bundled]: the files the app bundled with
+  /// `dart run face_detection_tflite:download_models`. A file that cannot be
+  /// loaded throws a [FaceModelException].
   static Future<FaceBlendshapesModel> create({
     InterpreterOptions? options,
+    FaceModels? models,
   }) async {
-    final Interpreter itp = await Interpreter.fromAsset(
-      'packages/face_detection_tflite/assets/models/$kFaceBlendshapesModel',
-      options: options,
+    registerFaceModelNotice();
+    final Uint8List bytes = await (models ?? FaceModels.bundled()).load(
+      kFaceBlendshapesModel,
     );
+    final Interpreter itp = Interpreter.fromBuffer(bytes, options: options);
     return _finishInterpreter(itp);
   }
 

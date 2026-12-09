@@ -1,7 +1,7 @@
 // ignore_for_file: avoid_print
 
 // Per-component CompiledModel vs Interpreter benchmark on a real image:
-// embedding (mobilefacenet) and all three segmentation variants. Decode
+// embedding (intel0095) and all three segmentation variants. Decode
 // happens once; each cell times pure inference (median of 50 after 10
 // warmup).
 //
@@ -48,7 +48,7 @@ void main() {
     // Detection (back camera model, the FaceDetector default).
     {
       final detBytes = (await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/${testNameFor(FaceDetectionModel.backCamera)}',
+        'assets/face_detection_tflite/models/${testNameFor(FaceDetectionModel.backCamera)}',
       )).buffer.asUint8List();
       final interp = await FaceDetection.createFromBuffer(
         detBytes,
@@ -81,7 +81,7 @@ void main() {
     // Mesh (468-point face landmark).
     {
       final meshBytes = (await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/$kFaceLandmarkModel',
+        'assets/face_detection_tflite/models/$kFaceLandmarkModel',
       )).buffer.asUint8List();
       final interp = await FaceLandmark.createFromBuffer(meshBytes);
       final compiled = await FaceLandmark.createCompiledFromBuffer(meshBytes);
@@ -98,7 +98,7 @@ void main() {
     // Iris.
     {
       final irisBytes = (await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/$kIrisLandmarkModel',
+        'assets/face_detection_tflite/models/$kIrisLandmarkModel',
       )).buffer.asUint8List();
       final interp = await IrisLandmark.createFromBuffer(irisBytes);
       final compiled = await IrisLandmark.createCompiledFromBuffer(irisBytes);
@@ -115,14 +115,14 @@ void main() {
     // Embedding.
     {
       final embBytes = (await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/mobilefacenet.tflite',
+        'assets/face_detection_tflite/models/intel0095_float32.tflite',
       )).buffer.asUint8List();
       final interp = await FaceEmbedding.createFromBuffer(embBytes);
       final compiled = await FaceEmbedding.createCompiledFromBuffer(embBytes);
       final i = await _bench(() => interp.call(mat));
       final c = await _bench(() => compiled.call(mat));
       rows.add(
-        'embedding (mobilefacenet)     interp=${i.toStringAsFixed(2)}ms  '
+        'embedding (intel0095)         interp=${i.toStringAsFixed(2)}ms  '
         'compiled=${c.toStringAsFixed(2)}ms  ${(i / c).toStringAsFixed(2)}x',
       );
       interp.dispose();
@@ -133,7 +133,7 @@ void main() {
     for (final model in SegmentationModel.values) {
       final config = SegmentationConfig(model: model);
       final segBytes = (await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/${testModelFileFor(model)}',
+        'assets/face_detection_tflite/models/${testModelFileFor(model)}',
       )).buffer.asUint8List();
       final interp = await SelfieSegmentation.createFromBuffer(
         segBytes,

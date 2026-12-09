@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Model downloads (FaceModels.bundledThenDownload). -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="face_detection_tflite_example"
         android:name="${applicationName}"

@@ -4,42 +4,45 @@ library;
 
 import 'package:flutter_litert/flutter_litert.dart' show SSDAnchorOptions;
 
-import 'face_types.dart' show FaceDetectionModel, SegmentationModel;
+import 'face_types.dart'
+    show FaceDetectionMode, FaceDetectionModel, SegmentationModel;
 
-/// Asset filename for the back-camera BlazeFace model.
+/// File name of the back-camera BlazeFace model.
 const String kModelNameBack = 'face_detection_back.tflite';
 
-/// Asset filename for the front-camera BlazeFace model.
+/// File name of the front-camera BlazeFace model.
 const String kModelNameFront = 'face_detection_front.tflite';
 
-/// Asset filename for the short-range BlazeFace model.
+/// File name of the short-range BlazeFace model.
 const String kModelNameShort = 'face_detection_short_range.tflite';
 
-/// Asset filename for the full-range BlazeFace model.
+/// File name of the full-range BlazeFace model.
 const String kModelNameFull = 'face_detection_full_range.tflite';
 
-/// Asset filename for the full-range sparse BlazeFace model.
+/// File name of the full-range sparse BlazeFace model.
 const String kModelNameFullSparse = 'face_detection_full_range_sparse.tflite';
 
-/// Asset filename for the 468pt face mesh model.
+/// File name of the 468pt face mesh model.
 const String kFaceLandmarkModel = 'face_landmark.tflite';
 
-/// Asset filename for the iris landmark model.
+/// File name of the iris landmark model.
 const String kIrisLandmarkModel = 'iris_landmark.tflite';
 
-/// Asset filename for the MediaPipe Blendshape V2 face classification model.
+/// File name of the MediaPipe Blendshape V2 face classification model.
 const String kFaceBlendshapesModel = 'face_blendshapes.tflite';
 
-/// Asset filename for the MobileFaceNet embedding model.
-const String kEmbeddingModel = 'mobilefacenet.tflite';
+/// File name of the face embedding model: Intel's
+/// face-reidentification-retail-0095, converted to TensorFlow Lite
+/// (128x128 RGB input, 256-value output).
+const String kEmbeddingModel = 'intel0095_float32.tflite';
 
-/// Asset filename for the general (binary) selfie segmentation model.
+/// File name of the general (binary) selfie segmentation model.
 const String kSegmentationGeneralModel = 'selfie_segmenter.tflite';
 
-/// Asset filename for the landscape (binary) selfie segmentation model.
+/// File name of the landscape (binary) selfie segmentation model.
 const String kSegmentationLandscapeModel = 'selfie_segmenter_landscape.tflite';
 
-/// Asset filename for the multiclass selfie segmentation model.
+/// File name of the multiclass selfie segmentation model.
 const String kSegmentationMulticlassModel = 'selfie_multiclass.tflite';
 
 /// Raw score limit applied to BlazeFace logits before sigmoid, matching
@@ -148,3 +151,23 @@ String segmentationModelFile(SegmentationModel m) => switch (m) {
   SegmentationModel.landscape => kSegmentationLandscapeModel,
   SegmentationModel.multiclass => kSegmentationMulticlassModel,
 };
+
+/// The model files a detector with these options loads, in load order.
+///
+/// Backs `FaceDetector.modelFilesFor` on every platform; see there.
+List<String> faceModelFilesFor({
+  FaceDetectionModel model = FaceDetectionModel.backCamera,
+  FaceDetectionMode mode = FaceDetectionMode.full,
+  bool withSegmentation = false,
+  SegmentationModel segmentationModel = SegmentationModel.general,
+  bool withEmbedding = false,
+}) => <String>[
+  faceDetectionModelFile(model),
+  if (mode != FaceDetectionMode.fast) kFaceLandmarkModel,
+  if (mode == FaceDetectionMode.full) ...<String>[
+    kIrisLandmarkModel,
+    kFaceBlendshapesModel,
+  ],
+  if (withSegmentation) segmentationModelFile(segmentationModel),
+  if (withEmbedding) kEmbeddingModel,
+];

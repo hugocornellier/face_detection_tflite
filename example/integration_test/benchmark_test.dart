@@ -494,7 +494,7 @@ void main() {
       'Benchmark multiclass segmentation (call with Mat, direct invoke)',
       () async {
         const modelAsset =
-            'packages/face_detection_tflite/assets/models/selfie_multiclass.tflite';
+            'assets/face_detection_tflite/models/selfie_multiclass.tflite';
         try {
           await rootBundle.load(modelAsset);
         } catch (_) {

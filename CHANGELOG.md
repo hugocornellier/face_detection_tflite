@@ -1,3 +1,134 @@
+## 7.0.0
+
+The package no longer ships its model files (the pub archive drops about
+30 MB). By default an app bundles the models its code uses at build time with
+one command, and `initialize()` reads them with no network at runtime.
+Runtime downloads, mixes and custom sources are opt-in. The face embedding
+model is new: 6.x embeddings must be recomputed. See "Getting the models" in
+the README.
+
+### Breaking
+
+* The `.tflite` files are no longer package assets. Run
+  `dart run face_detection_tflite:download_models` in your app: it finds the
+  models your code uses, downloads them into
+  `assets/face_detection_tflite/models/` (SHA-256 checked) and adds that
+  folder to your `pubspec.yaml`. Without it, `initialize()` throws a
+  `FaceModelException` (`notBundled`) that gives the exact command.
+* `FaceDetector.initialize()`, `FaceDetector.create()` and
+  `initializeSegmentation()` take `FaceModels? models` (default
+  `FaceModels.bundled()`, the source given to `initialize()` for
+  `initializeSegmentation()`). The public model classes (`FaceEmbedding`,
+  `FaceDetection`, `FaceLandmark`, `IrisLandmark`, `FaceBlendshapes`,
+  `SelfieSegmentation`) take it too.
+* **New face embedding model.** `mobilefacenet.tflite` (192 values) is
+  replaced by `intel0095_float32.tflite`, a conversion of Intel's
+  face-reidentification-retail-0095 (256 values, L2-normalised). Embeddings
+  from 6.x are not comparable with 7.0.0 ones: re-embed stored faces. Faces
+  are now aligned on four landmarks (eyes, nose tip, mouth centre) to a
+  128x128 crop, or on the eyes alone when the others are missing.
+* New `compareFaces` thresholds for the new model: `>= 0.34` (false accept
+  rate 1e-3 on LFW), `>= 0.27` (most accurate single threshold on LFW),
+  `>= 0.22` (most accurate on AgeDB, larger age gaps). The 6.x values
+  0.6 / 0.5 / 0.3 do not apply.
+* `computeEmbeddingAlignment()` is replaced by `computeEmbeddingTransform()`,
+  which returns the 2x3 warp matrix of the new alignment.
+* `FaceDetector.modelVersion` is now `2.0.0` (the embedding output changed),
+  so caches keyed on it are ignored after the upgrade.
+* Models load lazily: `initialize()` loads the detection model (and the
+  segmentation model when asked); the face mesh, iris and blendshape models
+  load the first time a detection mode needs them, and the embedding model
+  the first time an embedding method runs. Apps that never compute
+  embeddings never download, bundle or load it.
+
+### Added
+
+* `FaceModels`, the one way the detector gets its model files:
+  * `FaceModels.bundled({directory, bundle})` (default): app assets only,
+    never the network.
+  * `FaceModels.download({hosts, allowedModels, cacheDirectory,
+    attemptsPerHost, timeout, httpClient})`: downloads, verifies and caches
+    files, trying each host in order with retries (1 s, 2 s, 4 s backoff).
+    Default hosts: the GitHub `models-v2` release, then the Hugging Face
+    mirror for the files it holds (on the web: `raw.githubusercontent.com`,
+    then Hugging Face, both with CORS).
+  * `FaceModels.bundledThenDownload({...})`: bundled files first, then the
+    files in `allowedModels` downloaded; anything else fails with
+    `notAllowed`, without network.
+  * `FaceModels.custom(load)`: bytes from your own source.
+  * Instance methods `load`, `missing`, `download(files, onProgress:)`,
+    `isAvailable`, `remove`, `clearCache`; statics `FaceModels.files` (name,
+    size, SHA-256, description) and `FaceModels.defaultHosts`.
+* `FaceModelException` with `reason` (`ModelErrorReason`: `notBundled`,
+  `notAllowed`, `offline`, `timeout`, `notFound`, `httpError`,
+  `checksumMismatch`, `cacheWriteFailed`), `file`, `attempts` and a message
+  that sums up every attempt and then says what to fix.
+* `ModelDownloadProgress` (file, file index and count, file and total bytes,
+  `fraction`).
+* `dart run face_detection_tflite:download_models`: with no flags it scans
+  your `lib/` for the face_detection_tflite API you use and bundles only those
+  models, printing why (a non-constant choice bundles every model it could
+  need). Flags: `--models a,b`, `--all`, `--list`, `--out`, `--force`,
+  `--host <url>` (repeatable), `--no-pubspec`.
+* `FaceDetector.modelFilesFor(model:, mode:, withSegmentation:,
+  segmentationModel:, withEmbedding:)`: the files a configuration loads.
+* The model notices (`NOTICE`) are added to Flutter's licence page
+  (`showLicensePage`) under "face_detection_tflite models" on the first model
+  load.
+
+### Licences
+
+* **Model licences are now documented file by file.** The README has a new
+  "Model sources and licences" table (source URL and exact version, maker,
+  code and weights licence, training data, commercial use, our changes,
+  SHA-256) and the package has a `NOTICE` file. Apps that bundle or download
+  the models should show that `NOTICE` in their licences screen.
+* **Corrected: "All models are Apache 2.0 licensed" was wrong.** It was true
+  for the Google MediaPipe files only.
+* **The face embedding model changed.** `mobilefacenet.tflite` (the
+  sirius-ai/MobileFaceNet_TF checkpoint, trained on InsightFace MS1M-V2,
+  non-commercial research use only; earlier versions wrongly implied Apache
+  2.0) is replaced by `intel0095_float32.tflite` (Intel
+  face-reidentification-retail-0095 from the OpenVINO Open Model Zoo,
+  Apache-2.0, converted to TensorFlow Lite by this package; Intel does not
+  name its training data, most likely VGGFace2). Embeddings from the two
+  models are not comparable: re-enrol stored faces.
+* The MobileFaceNets paper PDF (`doc/model_cards/mobilefacenet_paper.pdf`)
+  is no longer in the repository. The other files in `doc/model_cards/` are
+  Google's MediaPipe model cards, not papers, and stay.
+
+### Migration from 6.x
+
+* Run `dart run face_detection_tflite:download_models` once in your app
+  (again whenever you change which models your code uses), then keep calling
+  `initialize()` as before. That is all most apps need.
+* You compute face embeddings: re-embed every stored face with 7.0.0 and use
+  the new thresholds:
+
+  ```dart
+  final similarity = FaceDetector.compareFaces(a, b);
+  final samePerson = similarity >= 0.34; // was 0.6 / 0.5 in 6.x
+  ```
+
+* You want some models fetched at runtime instead of bundled (for example
+  the 4.5 MB embedding model, only for users who enable face matching):
+
+  ```dart
+  final models = FaceModels.bundledThenDownload(
+    allowedModels: {kEmbeddingModel},
+  );
+  await models.download(
+    FaceDetector.modelFilesFor(withEmbedding: true),
+    onProgress: (p) => print(p.fraction),
+  );
+  await detector.initialize(models: models);
+  ```
+
+  Runtime downloads need the `INTERNET` permission in Android release builds
+  and the `com.apple.security.network.client` entitlement on sandboxed macOS.
+* You called `computeEmbeddingAlignment()`: use `computeEmbeddingTransform()`
+  and warp to a 128x128 crop.
+
 ## 6.10.2
 
 * Depend on `flutter_litert ^4.1.1` (was `^3.9.2`). This package's API is

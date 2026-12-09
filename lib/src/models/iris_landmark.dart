@@ -63,18 +63,27 @@ class IrisLandmark with _TfliteModelDisposable {
   /// See also:
   /// - [createFromFile] for loading a model from a custom file path
   ///
-  /// Throws [StateError] if the model cannot be loaded or initialized.
+  /// [models] says where the model file comes from. Null uses
+  /// [FaceModels.bundled]: the files the app bundled with
+  /// `dart run face_detection_tflite:download_models`. A file that cannot be
+  /// loaded throws a [FaceModelException].
+  ///
+  /// Throws [StateError] if the model cannot be initialized.
   static Future<IrisLandmark> create({
     InterpreterOptions? options,
     PerformanceConfig? performanceConfig,
-  }) => _createWithLoader(
-    load: (opts) => Interpreter.fromAsset(
-      'packages/face_detection_tflite/assets/models/$kIrisLandmarkModel',
-      options: opts,
-    ),
-    options: options,
-    performanceConfig: performanceConfig,
-  );
+    FaceModels? models,
+  }) async {
+    registerFaceModelNotice();
+    final Uint8List bytes = await (models ?? FaceModels.bundled()).load(
+      kIrisLandmarkModel,
+    );
+    return _createWithLoader(
+      load: (opts) async => Interpreter.fromBuffer(bytes, options: opts),
+      options: options,
+      performanceConfig: performanceConfig,
+    );
+  }
 
   /// Creates an iris landmark model from pre-loaded model bytes.
   ///

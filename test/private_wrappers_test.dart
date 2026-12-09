@@ -54,10 +54,10 @@ void main() {
       expect(result[0], closeTo(1.0, 0.0001));
     });
 
-    test('should handle typical 192-dim embedding', () {
-      final input = Float32List(192);
-      for (int i = 0; i < 192; i++) {
-        input[i] = (i - 96).toDouble();
+    test('should handle a 256-dim embedding', () {
+      final input = Float32List(256);
+      for (int i = 0; i < 256; i++) {
+        input[i] = (i - 128).toDouble();
       }
       final result = testNormalizeEmbedding(input);
 

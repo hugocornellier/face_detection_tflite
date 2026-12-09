@@ -150,7 +150,7 @@ void main() {
     // LiteRT Next compiles it; verify the compiled output actually matches
     // the Interpreter rather than trusting compilation success.
     final segBytes = (await rootBundle.load(
-      'packages/face_detection_tflite/assets/models/${testModelFileFor(SegmentationModel.general)}',
+      'assets/face_detection_tflite/models/${testModelFileFor(SegmentationModel.general)}',
     )).buffer.asUint8List();
 
     final interp = await SelfieSegmentation.createFromBuffer(segBytes);

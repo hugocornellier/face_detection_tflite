@@ -15,11 +15,16 @@ import 'package:web/web.dart' as web;
 
 import '../shared/blendshape_input.dart' show packBlendshapeInput;
 import '../shared/face_model_config.dart'
-    show kDefaultMinFacePresenceConfidence, kDefaultMaxMissedFrames;
+    show
+        kDefaultMinFacePresenceConfidence,
+        kDefaultMaxMissedFrames,
+        faceModelFilesFor;
+import '../shared/face_model_notice.dart';
 import '../shared/face_gates.dart'
     show applyDetectionGates, applyFaceGates, validateFaceGates;
 import '../shared/face_geometry.dart' show transformMeshFlatToAbsolute;
 import '../shared/face_tracker.dart';
+import '../model_loading/face_detection_tflite_models.dart';
 import 'models/face_blendshapes_model_web.dart';
 import 'models/face_detection_model_web.dart';
 import 'models/face_landmark_model_web.dart';
@@ -62,7 +67,7 @@ class WebDetectTimings {
 /// detect-from-bytes use case. Native-only methods (filepath, mat, camera
 /// frames) throw [UnsupportedError] on web.
 class FaceDetector with WebGpuFallback {
-  static const String modelVersion = '1.1.1';
+  static const String modelVersion = '2.0.0';
 
   FaceDetector();
 
@@ -85,6 +90,15 @@ class FaceDetector with WebGpuFallback {
   /// when frames are processed far apart. Because a web frame typically costs
   /// several times a native one, the default retires an ID after less
   /// wall-clock time here. Negative values throw [ArgumentError].
+  ///
+  /// [models] says where the model files come from. Null uses
+  /// [FaceModels.bundled]: the files the app bundled with
+  /// `dart run face_detection_tflite:download_models`. Only the files this
+  /// configuration needs ([modelFilesFor]) are loaded: the detection model
+  /// (and the segmentation model with [withSegmentation]) now, and the
+  /// landmark models on the first call that needs them (the first
+  /// `standard` or `full` detection). A file that cannot be loaded throws a
+  /// [FaceModelException].
   static Future<FaceDetector> create({
     FaceDetectionModel model = FaceDetectionModel.backCamera,
     PerformanceConfig performanceConfig = const PerformanceConfig(),
@@ -101,9 +115,11 @@ class FaceDetector with WebGpuFallback {
     double minFacePresenceConfidence = kDefaultMinFacePresenceConfidence,
     bool enableTracking = false,
     int maxMissedFrames = kDefaultMaxMissedFrames,
+    FaceModels? models,
   }) async {
     final detector = FaceDetector();
     await detector.initialize(
+      models: models,
       model: model,
       performanceConfig: performanceConfig,
       meshPoolSize: meshPoolSize,
@@ -217,8 +233,9 @@ class FaceDetector with WebGpuFallback {
   /// When true, [detectFacesFromBytes] populates [lastTimings].
   bool debugTimings = false;
 
-  bool get isReady =>
-      _detectorReady && _meshReady && _irisReady && _blendshapesReady;
+  /// Whether [initialize] has loaded the detection model. The landmark
+  /// models load on the first call that needs them.
+  bool get isReady => _detectorReady;
   bool get isEmbeddingReady => false;
   bool get isSegmentationReady => _segmentationReady;
 
@@ -258,6 +275,78 @@ class FaceDetector with WebGpuFallback {
   FaceDetectionModel _model = FaceDetectionModel.backCamera;
   bool _withSegmentation = false;
   SegmentationConfig? _segmentationConfig;
+  FaceModels _models = FaceModels.bundled();
+  Future<void>? _meshLoad;
+  Future<void>? _fullLoad;
+
+  /// The model files a detector with these options loads. Pass the list as
+  /// `allowedModels` to [FaceModels.download] or
+  /// [FaceModels.bundledThenDownload] to allow nothing else, or bundle only
+  /// these files.
+  ///
+  /// [mode] is the most detailed [FaceDetectionMode] the app uses: `fast`
+  /// needs the detection model only, `standard` adds the face mesh, `full`
+  /// adds the iris and blendshape models. [withEmbedding] adds the face
+  /// embedding model (native platforms only).
+  static List<String> modelFilesFor({
+    FaceDetectionModel model = FaceDetectionModel.backCamera,
+    FaceDetectionMode mode = FaceDetectionMode.full,
+    bool withSegmentation = false,
+    SegmentationModel segmentationModel = SegmentationModel.general,
+    bool withEmbedding = false,
+  }) => faceModelFilesFor(
+    model: model,
+    mode: mode,
+    withSegmentation: withSegmentation,
+    segmentationModel: segmentationModel,
+    withEmbedding: withEmbedding,
+  );
+
+  /// Loads the models [mode] needs that are not loaded yet. Concurrent calls
+  /// share one load; a failed load is retried by the next call.
+  Future<void> _ensureMode(FaceDetectionMode mode) async {
+    if (mode == FaceDetectionMode.fast) return;
+    if (!_meshReady) {
+      final Future<void> load = _meshLoad ??= _loadMesh();
+      try {
+        await load;
+      } catch (_) {
+        if (identical(_meshLoad, load)) _meshLoad = null;
+        rethrow;
+      }
+    }
+    if (mode == FaceDetectionMode.full && !(_irisReady && _blendshapesReady)) {
+      final Future<void> load = _fullLoad ??= _loadFull();
+      try {
+        await load;
+      } catch (_) {
+        if (identical(_fullLoad, load)) _fullLoad = null;
+        rethrow;
+      }
+    }
+  }
+
+  Future<void> _loadMesh() async {
+    await _mesh.initialize(
+      models: _models,
+      config: _runnerConfig(_liteRtAccelerator),
+    );
+    _meshReady = true;
+  }
+
+  Future<void> _loadFull() async {
+    final WebRunnerConfig config = _runnerConfig(_liteRtAccelerator);
+    await Future.wait(<Future<void>>[
+      if (!_irisReady)
+        _iris.initialize(models: _models, config: config).then((_) {
+          _irisReady = true;
+        }),
+      if (!_blendshapesReady)
+        _blendshapes.initialize(models: _models, config: config).then((_) {
+          _blendshapesReady = true;
+        }),
+    ]);
+  }
 
   @override
   Future<void> swapToWasm() async {
@@ -273,14 +362,17 @@ class FaceDetector with WebGpuFallback {
       // cleanly. Continue to re-init regardless.
     }
     final WebRunnerConfig config = _runnerConfig('wasm');
-    await _detector.initialize(_model, config: config);
-    await _mesh.initialize(config: config);
-    await _iris.initialize(config: config);
-    await _blendshapes.initialize(config: config);
-    if (_withSegmentation) {
+    await _detector.initialize(_model, models: _models, config: config);
+    if (_meshReady) await _mesh.initialize(models: _models, config: config);
+    if (_irisReady) await _iris.initialize(models: _models, config: config);
+    if (_blendshapesReady) {
+      await _blendshapes.initialize(models: _models, config: config);
+    }
+    if (_withSegmentation || _segmentationReady) {
       _segmenter = SelfieSegmentationWeb();
       await _segmenter!.initialize(
         model: (_segmentationConfig ?? SegmentationConfig.safe).model,
+        models: _models,
         config: config,
       );
     }
@@ -342,8 +434,14 @@ class FaceDetector with WebGpuFallback {
   /// Loads the models into this detector.
   ///
   /// Prefer [create], which constructs and initializes in one call. The
-  /// parameters are the same, including [enableTracking] and
-  /// [maxMissedFrames]; see [create] for what they do. Throws [StateError] if
+  /// parameters are the same, including [enableTracking],
+  /// [maxMissedFrames] and [models]; see [create] for what they do.
+  ///
+  /// [models] says where the model files come from. Null uses
+  /// [FaceModels.bundled]: the files the app bundled with
+  /// `dart run face_detection_tflite:download_models`. Only the files this
+  /// configuration needs ([modelFilesFor]) are loaded. A file that cannot be
+  /// loaded throws a [FaceModelException]. Throws [StateError] if
   /// the detector is already initialized, and [ArgumentError] for out-of-range
   /// gate values or a negative [maxMissedFrames], both before any model loads.
   Future<void> initialize({
@@ -362,6 +460,7 @@ class FaceDetector with WebGpuFallback {
     double minFacePresenceConfidence = kDefaultMinFacePresenceConfidence,
     bool enableTracking = false,
     int maxMissedFrames = kDefaultMaxMissedFrames,
+    FaceModels? models,
   }) async {
     if (isReady) {
       throw StateError('FaceDetector already initialized');
@@ -386,37 +485,47 @@ class FaceDetector with WebGpuFallback {
     _model = model;
     _withSegmentation = withSegmentation;
     _segmentationConfig = segmentationConfig;
+    registerFaceModelNotice();
+    _models = models ?? FaceModels.bundled();
     final WebRunnerConfig config = _runnerConfig(liteRtAccelerator);
-    await _detector.initialize(model, config: config);
-    _detectorReady = true;
-    await _mesh.initialize(config: config);
-    _meshReady = true;
-    await _iris.initialize(config: config);
-    _irisReady = true;
-    await _blendshapes.initialize(config: config);
-    _blendshapesReady = true;
+    await _detector.initialize(model, models: _models, config: config);
 
     if (withSegmentation) {
       final cfg = segmentationConfig ?? SegmentationConfig.safe;
       _segmenter = SelfieSegmentationWeb();
-      await _segmenter!.initialize(model: cfg.model, config: config);
+      await _segmenter!.initialize(
+        model: cfg.model,
+        models: _models,
+        config: config,
+      );
       _segmentationReady = true;
     }
+    _detectorReady = true;
 
     if (liteRtAccelerator == 'auto' && activeAccelerator == 'webgpu') {
       await _swapToWasmIfWebGpuSlow();
     }
   }
 
-  Future<void> initializeSegmentation({SegmentationConfig? config}) async {
+  /// Loads the segmentation model after [initialize].
+  ///
+  /// [models] says where the model file comes from; null uses the source
+  /// given to [initialize].
+  Future<void> initializeSegmentation({
+    SegmentationConfig? config,
+    FaceModels? models,
+  }) async {
     if (!isReady) {
       throw StateError('FaceDetector must be initialized first.');
     }
     if (_segmentationReady) return;
     final cfg = config ?? SegmentationConfig.safe;
+    registerFaceModelNotice();
+    _segmentationConfig = cfg;
     _segmenter = SelfieSegmentationWeb();
     await _segmenter!.initialize(
       model: cfg.model,
+      models: models ?? _models,
       config: _runnerConfig(_liteRtAccelerator),
     );
     _segmentationReady = true;
@@ -435,6 +544,8 @@ class FaceDetector with WebGpuFallback {
     _irisReady = false;
     _blendshapesReady = false;
     _segmentationReady = false;
+    _meshLoad = null;
+    _fullLoad = null;
   }
 
   /// Detects faces in encoded image bytes (JPEG/PNG/...).
@@ -569,6 +680,7 @@ class FaceDetector with WebGpuFallback {
     required FaceDetectionMode mode,
     WebDetectTimings? timings,
   }) async {
+    await _ensureMode(mode);
     final sw = Stopwatch();
     if (timings != null) sw.start();
     List<Detection> dets = await _detector.detect(

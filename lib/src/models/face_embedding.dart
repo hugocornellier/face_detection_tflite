@@ -1,30 +1,33 @@
 part of '../native/face_native_lib.dart';
 
-/// Model name for the MobileFaceNet embedding model.
-const kEmbeddingModel = 'mobilefacenet.tflite';
-
 /// Generates face embeddings (identity vectors) from aligned face crops.
 ///
-/// Uses the MobileFaceNet model to produce 192-dimensional embedding vectors
-/// that represent a face's identity. These embeddings can be compared using
-/// cosine similarity to determine if two faces belong to the same person.
+/// Uses Intel's face-reidentification-retail-0095 model (converted to
+/// TensorFlow Lite) to produce 256-dimensional, L2-normalized embedding
+/// vectors that represent a face's identity. Compare two embeddings with
+/// [cosineSimilarity] to decide whether they belong to the same person.
 ///
-/// The model expects 112×112 RGB face images as input. For best results,
-/// faces should be aligned (eyes horizontal, centered, face fills the frame).
+/// The model expects a 128x128 RGB face crop aligned to its template. Use
+/// [computeEmbeddingTransform] to build that crop from face landmarks, or
+/// let [FaceDetector.getFaceEmbedding] do detection, alignment and inference
+/// for you.
+///
+/// Embeddings from 6.x (MobileFaceNet, 192 values) are not comparable with
+/// these: re-embed stored faces after upgrading.
 ///
 /// ## Usage
 ///
 /// ```dart
 /// final embedding = await FaceEmbedding.create();
 ///
-/// // Get embedding from an aligned face crop
+/// // Get embedding from an aligned 128x128 face crop
 /// final vector = await embedding(alignedFaceCrop);
-/// print('Embedding dimension: ${vector.length}'); // 192
+/// print('Embedding dimension: ${vector.length}'); // 256
 ///
 /// // Compare two embeddings
 /// final similarity = FaceEmbedding.cosineSimilarity(vector1, vector2);
-/// if (similarity > 0.6) {
-///   print('Same person!');
+/// if (similarity > 0.34) {
+///   print('Same person');
 /// }
 ///
 /// // Clean up
@@ -66,8 +69,8 @@ class FaceEmbedding with _TfliteModelDisposable {
 
   /// Creates and initializes a face embedding model instance.
   ///
-  /// This factory method loads the MobileFaceNet TensorFlow Lite model
-  /// from package assets and prepares it for inference.
+  /// This factory method loads the face embedding TensorFlow Lite model
+  /// ([kEmbeddingModel]) and prepares it for inference.
   ///
   /// The [performanceConfig] parameter enables hardware acceleration delegates.
   /// Use [PerformanceConfig.xnnpack()] for 2-5x speedup on CPU.
@@ -86,15 +89,25 @@ class FaceEmbedding with _TfliteModelDisposable {
   /// );
   /// ```
   ///
-  /// Throws [StateError] if the model cannot be loaded or initialized.
+  /// [models] says where the model file comes from. Null uses
+  /// [FaceModels.bundled]: the files the app bundled with
+  /// `dart run face_detection_tflite:download_models`. Only the files this
+  /// configuration needs ([FaceDetector.modelFilesFor]) are loaded. A file
+  /// that cannot be loaded throws a [FaceModelException].
+  ///
+  /// Throws [StateError] if the model cannot be initialized.
   static Future<FaceEmbedding> create({
     InterpreterOptions? options,
     PerformanceConfig? performanceConfig,
+    FaceModels? models,
   }) => _createWithLoader(
-    load: (opts) => Interpreter.fromAsset(
-      'packages/face_detection_tflite/assets/models/$kEmbeddingModel',
-      options: opts,
-    ),
+    load: (opts) async {
+      registerFaceModelNotice();
+      return Interpreter.fromBuffer(
+        await (models ?? FaceModels.bundled()).load(kEmbeddingModel),
+        options: opts,
+      );
+    },
     options: options,
     performanceConfig: performanceConfig,
   );
@@ -120,9 +133,9 @@ class FaceEmbedding with _TfliteModelDisposable {
     Set<Accelerator> accelerators = const {Accelerator.gpu, Accelerator.cpu},
     Precision precision = Precision.fp32,
   }) async {
-    // MobileFaceNet fails strict-GPU compilation (unsupported ops) but runs
-    // ~3.7x faster than CPU with GPU|CPU partitioning, so use the fallback
-    // helper rather than pinning to either accelerator.
+    // Use the GPU-with-CPU-fallback helper rather than pinning to either
+    // accelerator: if strict-GPU compilation rejects an op, the model still
+    // runs with GPU|CPU partitioning.
     final CompiledModel compiledModel = compiledModelFromBufferAuto(
       modelBytes,
       accelerators: accelerators,
@@ -195,10 +208,10 @@ class FaceEmbedding with _TfliteModelDisposable {
     }
   }
 
-  /// The expected input width for the embedding model (112 pixels).
+  /// The expected input width for the embedding model (128 pixels).
   int get inputWidth => _inW;
 
-  /// The expected input height for the embedding model (112 pixels).
+  /// The expected input height for the embedding model (128 pixels).
   int get inputHeight => _inH;
 
   /// The dimension of the output embedding vector.
@@ -265,19 +278,22 @@ class FaceEmbedding with _TfliteModelDisposable {
   /// Computes the cosine similarity between two embedding vectors.
   ///
   /// Cosine similarity measures the angle between two vectors, ranging from
-  /// -1 (opposite) to 1 (identical). For face embeddings:
-  /// - Values > 0.6 strongly suggest the same person
-  /// - Values > 0.5 suggest the same person
-  /// - Values < 0.3 suggest different people
+  /// -1 (opposite) to 1 (identical). Thresholds for this package's
+  /// embeddings (measured on LFW and AgeDB-30 photos aligned the way
+  /// [FaceDetector.getFaceEmbedding] aligns them):
+  /// - 0.34: about 1 false match in 1,000 different-person pairs on LFW
+  ///   (FAR 1e-3). A good default for "same person".
+  /// - 0.27 (LFW) and 0.22 (AgeDB-30, large age gaps): the thresholds with
+  ///   the best overall accuracy, at the cost of more false matches.
   ///
-  /// Both [a] and [b] should be L2-normalized embeddings (as returned by [call]).
-  /// If not normalized, this method will still work but may give different thresholds.
+  /// Raise the threshold when a false match is costly. Both [a] and [b]
+  /// should be L2-normalized embeddings (as returned by [call]).
   ///
   /// Example:
   /// ```dart
   /// final similarity = FaceEmbedding.cosineSimilarity(embedding1, embedding2);
-  /// if (similarity > 0.6) {
-  ///   print('Very likely the same person');
+  /// if (similarity > 0.34) {
+  ///   print('Same person');
   /// }
   /// ```
   static double cosineSimilarity(Float32List a, Float32List b) {
@@ -304,18 +320,16 @@ class FaceEmbedding with _TfliteModelDisposable {
   /// Computes the Euclidean (L2) distance between two embedding vectors.
   ///
   /// Euclidean distance measures the straight-line distance between two points.
-  /// For face embeddings:
-  /// - Values < 0.6 strongly suggest the same person
-  /// - Values < 0.8 suggest the same person
-  /// - Values > 1.0 suggest different people
-  ///
-  /// Note: Threshold values assume normalized embeddings.
+  /// For L2-normalized embeddings it is a function of the cosine similarity
+  /// `c`: `sqrt(2 - 2c)`. The cosine thresholds of [cosineSimilarity]
+  /// therefore become distances: 0.34 is about 1.15, 0.27 about 1.21 and
+  /// 0.22 about 1.25. Smaller distances mean more similar faces.
   ///
   /// Example:
   /// ```dart
   /// final distance = FaceEmbedding.euclideanDistance(embedding1, embedding2);
-  /// if (distance < 0.6) {
-  ///   print('Very likely the same person');
+  /// if (distance < 1.15) {
+  ///   print('Same person');
   /// }
   /// ```
   static double euclideanDistance(Float32List a, Float32List b) {
@@ -347,40 +361,148 @@ class FaceEmbedding with _TfliteModelDisposable {
   }
 }
 
-/// Computes alignment parameters for extracting a face crop suitable for embedding.
+/// ArcFace 112x112 template positions of the left eye, right eye, nose tip,
+/// left mouth corner and right mouth corner ("left" and "right" as seen in
+/// the image).
+const List<double> _kArcTemplate = <double>[
+  38.2946, 51.6963, //
+  73.5318, 51.5014, //
+  56.0252, 71.7366, //
+  41.5493, 92.3655, //
+  70.7299, 92.2041, //
+];
+
+/// Computes the affine warp that aligns a face for the embedding model.
 ///
-/// This function calculates the optimal crop region for face recognition based on
-/// eye positions. The alignment ensures:
-/// - Eyes are horizontally aligned
-/// - Face is centered in the crop
-/// - Adequate padding around the face
+/// Returns the 2x3 matrix `M` (row-major: `m00, m01, m02, m10, m11, m12`)
+/// that maps source-image pixels to a [outputSize] x [outputSize] crop.
+/// `M = K * S`, where:
+/// - `S` is the similarity transform (rotation, uniform scale and
+///   translation) that best maps the face landmarks onto the ArcFace
+///   112x112 template. With [noseTip] and [mouth] it is the 4-point
+///   least-squares (Umeyama) fit of the eyes, the nose tip and the mouth
+///   centre; with eyes only it is the exact 2-point fit.
+/// - `K = [[R/96, 0, -8R/96], [0, R/112, 0]]` (R = [outputSize]) maps the
+///   ArcFace template to the 96x112 template of Intel's
+///   face-reidentification-retail-0095, scaled to R.
 ///
-/// The [leftEye] and [rightEye] parameters are the eye center positions in
-/// absolute pixel coordinates.
+/// [leftEye] and [rightEye] are the eye centres in absolute pixels, as
+/// `face.landmarks` reports them (the eye on the left of the image first).
+/// [mouth] is the mouth centre.
 ///
-/// Returns [AlignedRoi] with center, size, and rotation parameters.
-AlignedRoi computeEmbeddingAlignment({
+/// Warp with INTER_LINEAR and a black border, as [FaceDetector] does.
+List<double> computeEmbeddingTransform({
   required Point leftEye,
   required Point rightEye,
+  Point? noseTip,
+  Point? mouth,
+  int outputSize = 128,
 }) {
-  final double dx = rightEye.x - leftEye.x;
-  final double dy = rightEye.y - leftEye.y;
-  final double theta = math.atan2(dy, dx);
+  final List<double> src = <double>[
+    leftEye.x,
+    leftEye.y,
+    rightEye.x,
+    rightEye.y,
+  ];
+  final List<double> dst = <double>[
+    _kArcTemplate[0],
+    _kArcTemplate[1],
+    _kArcTemplate[2],
+    _kArcTemplate[3],
+  ];
+  if (noseTip != null && mouth != null) {
+    src.addAll(<double>[noseTip.x, noseTip.y, mouth.x, mouth.y]);
+    dst.addAll(<double>[
+      _kArcTemplate[4],
+      _kArcTemplate[5],
+      (_kArcTemplate[6] + _kArcTemplate[8]) / 2,
+      (_kArcTemplate[7] + _kArcTemplate[9]) / 2,
+    ]);
+  }
+  final List<double> s = similarityTransformFit(src, dst);
+  final double r = outputSize.toDouble();
+  final double kx = r / 96.0;
+  final double ky = r / 112.0;
+  final double kt = -8.0 * r / 96.0;
+  return <double>[
+    kx * s[0],
+    kx * s[1],
+    kx * s[2] + kt,
+    ky * s[3],
+    ky * s[4],
+    ky * s[5],
+  ];
+}
 
-  final double eyeDist = math.sqrt(dx * dx + dy * dy);
+/// Least-squares similarity transform (Umeyama, no reflection) mapping the
+/// points [src] onto [dst], both given as interleaved `x, y` pairs.
+///
+/// Returns the 2x3 matrix row-major (`a, -b, tx, b, a, ty`). For two points
+/// the fit is exact. Throws [ArgumentError] when the lists differ in length,
+/// hold fewer than two points, or the source points all coincide.
+@visibleForTesting
+List<double> similarityTransformFit(List<double> src, List<double> dst) {
+  if (src.length != dst.length || src.length < 4 || src.length.isOdd) {
+    throw ArgumentError('similarityTransformFit needs matching point lists');
+  }
+  final int n = src.length ~/ 2;
+  double msx = 0, msy = 0, mdx = 0, mdy = 0;
+  for (int i = 0; i < n; i++) {
+    msx += src[2 * i];
+    msy += src[2 * i + 1];
+    mdx += dst[2 * i];
+    mdy += dst[2 * i + 1];
+  }
+  msx /= n;
+  msy /= n;
+  mdx /= n;
+  mdy /= n;
+  double sxx = 0, numA = 0, numB = 0;
+  for (int i = 0; i < n; i++) {
+    final double x = src[2 * i] - msx;
+    final double y = src[2 * i + 1] - msy;
+    final double u = dst[2 * i] - mdx;
+    final double v = dst[2 * i + 1] - mdy;
+    sxx += x * x + y * y;
+    numA += x * u + y * v;
+    numB += x * v - y * u;
+  }
+  if (sxx <= 0) {
+    throw ArgumentError('similarityTransformFit: source points coincide');
+  }
+  final double a = numA / sxx;
+  final double b = numB / sxx;
+  return <double>[
+    a,
+    -b,
+    mdx - (a * msx - b * msy),
+    b,
+    a,
+    mdy - (b * msx + a * msy),
+  ];
+}
 
-  final double size = eyeDist * 2.5;
-
-  final double eyeCx = (leftEye.x + rightEye.x) * 0.5;
-  final double eyeCy = (leftEye.y + rightEye.y) * 0.5;
-
-  final double ct = math.cos(theta);
-  final double st = math.sin(theta);
-  final double offsetY = size * 0.15;
-  final double cx = eyeCx - offsetY * st;
-  final double cy = eyeCy + offsetY * ct;
-
-  return AlignedRoi(cx, cy, size, theta);
+/// Warps [src] with the 2x3 affine [matrix] (row-major) into an
+/// [outSize] x [outSize] crop, using INTER_LINEAR and a black border.
+///
+/// Returns the crop; the caller must dispose it.
+cv.Mat _warpAffineSquare(cv.Mat src, List<double> matrix, int outSize) {
+  final cv.Mat m = cv.Mat.zeros(2, 3, cv.MatType.CV_64FC1);
+  try {
+    for (int i = 0; i < 6; i++) {
+      m.set<double>(i ~/ 3, i % 3, matrix[i]);
+    }
+    return cv.warpAffine(
+      src,
+      m,
+      (outSize, outSize),
+      flags: cv.INTER_LINEAR,
+      borderMode: cv.BORDER_CONSTANT,
+      borderValue: cv.Scalar.black,
+    );
+  } finally {
+    m.dispose();
+  }
 }
 
 Float32List _normalizeEmbeddingImpl(Float32List embedding) {

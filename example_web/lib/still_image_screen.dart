@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
 
 import 'engine_settings.dart';
+import 'models.dart';
 import 'segmentation_rendering.dart';
 
 class StillImageScreen extends StatefulWidget {
@@ -106,6 +107,7 @@ class _StillImageScreenState extends State<StillImageScreen> {
       setState(() => _status = 'Loading face detection models...');
       _detector = await FaceDetector.create(
         model: _model,
+        models: exampleModels,
         useCompiledModel: _engine.useCompiledModel,
         liteRtAccelerator: _engine.accelerator,
         strictWebGpu: _engine.strictWebGpu,
