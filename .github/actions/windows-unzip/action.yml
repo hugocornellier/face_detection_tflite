@@ -1,0 +1,55 @@
+name: Make unzip available on Windows
+description: >-
+  subosito/flutter-action's setup script extracts the Flutter SDK zip with
+  `unzip`. The windows-2025-vs2026 image 20261207.335.1 (2026-12-10) has no
+  unzip in Git Bash, so a run without a cached SDK failed with "unzip: command
+  not found" (exit 127). When unzip is missing, this puts a small `unzip` on
+  the PATH that extracts with the image's 7-Zip, or PowerShell's
+  Expand-Archive when 7-Zip is missing too. It covers only the form the setup
+  script uses: unzip [-q] [-o] ARCHIVE -d DIR.
+inputs:
+  force:
+    description: "'true' to install the stand-in even when unzip exists (to test it)."
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Make unzip available
+      shell: bash
+      env:
+        FORCE: ${{ inputs.force }}
+      run: |
+        if [ "$FORCE" != true ] && command -v unzip >/dev/null 2>&1; then
+          echo "unzip is available: $(command -v unzip)"
+          exit 0
+        fi
+        dir="$RUNNER_TEMP/unzip-stand-in"
+        mkdir -p "$dir"
+        cat > "$dir/unzip" <<'SHIM'
+        #!/usr/bin/env bash
+        # Stand-in for `unzip [-q] [-o] ARCHIVE -d DIR` (see windows-unzip/action.yml).
+        set -euo pipefail
+        archive='' dest='.'
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            -q|-o|-qo|-oq) ;;
+            -d) dest="$2"; shift ;;
+            -*) echo "unzip stand-in: unsupported option $1" >&2; exit 2 ;;
+            *) archive="$1" ;;
+          esac
+          shift
+        done
+        [ -n "$archive" ] || { echo 'unzip stand-in: no archive given' >&2; exit 2; }
+        mkdir -p "$dest"
+        sevenzip='/c/Program Files/7-Zip/7z.exe'
+        if [ -x "$sevenzip" ]; then
+          "$sevenzip" x -y -bso0 -bsp0 "-o$dest" "$archive"
+        else
+          powershell.exe -NoProfile -NonInteractive -Command \
+            "Expand-Archive -LiteralPath '$(cygpath -w "$archive")' -DestinationPath '$(cygpath -w "$dest")' -Force"
+        fi
+        SHIM
+        chmod +x "$dir/unzip"
+        cygpath -w "$dir" >> "$GITHUB_PATH"
+        echo "unzip was missing; added a stand-in in $dir"

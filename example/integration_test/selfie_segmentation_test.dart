@@ -13,7 +13,7 @@ import 'package:flutter_litert/flutter_litert.dart';
 Future<bool> _areModelsAvailable() async {
   try {
     await rootBundle.load(
-      'packages/face_detection_tflite/assets/models/selfie_segmenter.tflite',
+      'assets/face_detection_tflite/models/selfie_segmenter.tflite',
     );
     return true;
   } catch (_) {
@@ -25,7 +25,7 @@ Future<bool> _areModelsAvailable() async {
 Future<bool> _isMulticlassModelAvailable() async {
   try {
     await rootBundle.load(
-      'packages/face_detection_tflite/assets/models/selfie_multiclass.tflite',
+      'assets/face_detection_tflite/models/selfie_multiclass.tflite',
     );
     return true;
   } catch (_) {
@@ -92,13 +92,13 @@ void main() {
 
     final modelPaths = {
       'face_detection_back':
-          'packages/face_detection_tflite/assets/models/face_detection_back.tflite',
+          'assets/face_detection_tflite/models/face_detection_back.tflite',
       'selfie_segmenter (default)':
-          'packages/face_detection_tflite/assets/models/selfie_segmenter.tflite',
+          'assets/face_detection_tflite/models/selfie_segmenter.tflite',
       'selfie_segmenter_landscape':
-          'packages/face_detection_tflite/assets/models/selfie_segmenter_landscape.tflite',
+          'assets/face_detection_tflite/models/selfie_segmenter_landscape.tflite',
       'selfie_multiclass':
-          'packages/face_detection_tflite/assets/models/selfie_multiclass.tflite',
+          'assets/face_detection_tflite/models/selfie_multiclass.tflite',
     };
 
     for (final entry in modelPaths.entries) {

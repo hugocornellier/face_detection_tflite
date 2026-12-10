@@ -30,6 +30,22 @@ jobs:
         run: flutter pub get
         working-directory: example_web
 
+      # The package no longer ships its models: the app bundles the ones its
+      # code uses (mode A, auto). The cache key follows the model manifest.
+      - name: Cache example_web models
+        uses: actions/cache@v6
+        with:
+          path: example_web/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example_web-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_manifest.dart') }}
+
+      - name: Download example_web models (mode A, auto)
+        working-directory: example_web
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          dart run face_detection_tflite:download_models
+          test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 11
+
       - name: Build web
         run: flutter build web --release --base-href /face_detection_tflite/
         working-directory: example_web

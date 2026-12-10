@@ -62,11 +62,17 @@ class SegmentationWorker extends IsolateWorkerBase {
   ///
   /// [config] controls model selection, delegate selection, and other options.
   ///
+  /// [models] says where the model file comes from. Null uses
+  /// [FaceModels.bundled]: the files the app bundled with
+  /// `dart run face_detection_tflite:download_models`. A file that cannot be
+  /// loaded throws a [FaceModelException].
+  ///
   /// Throws [StateError] if already initialized.
-  /// Throws [SegmentationException] if model loading fails. On failure, any
-  /// partially-spawned isolate is cleaned up before rethrowing.
+  /// Throws [SegmentationException] if the interpreter cannot be created. On
+  /// failure, any partially-spawned isolate is cleaned up before rethrowing.
   Future<void> initialize({
     SegmentationConfig config = const SegmentationConfig(),
+    FaceModels? models,
   }) async {
     if (isReady) {
       throw StateError('SegmentationWorker already initialized');
@@ -75,10 +81,10 @@ class SegmentationWorker extends IsolateWorkerBase {
     _model = config.model;
     final modelFile = segmentationModelFile(_model);
 
-    final ByteData modelData = await rootBundle.load(
-      'packages/face_detection_tflite/assets/models/$modelFile',
+    registerFaceModelNotice();
+    final Uint8List modelBytes = await (models ?? FaceModels.bundled()).load(
+      modelFile,
     );
-    final Uint8List modelBytes = modelData.buffer.asUint8List();
 
     try {
       await initWorker(

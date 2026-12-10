@@ -14,6 +14,8 @@
 Flutter implementation of Google's MediaPipe face and facial landmark detection models using LiteRT (formerly TensorFlow Lite).
 Runs 100% offline/on-device. Highly performant: full detection runs in ~8ms per face, with a fast mode around 3.5ms. All work on a background isolate so the UI thread is never blocked.
 
+Dart code: Apache 2.0. Model files have their own licences and are not part of the pub.dev package: see [Getting the models](#getting-the-models) and [Model sources and licences](#model-sources-and-licences).
+
 > **~5.5x faster than Google ML Kit** on equivalent face detection tasks ([benchmark source](example/integration_test/mlkit_benchmark_test.dart))<sup>[†](#mlkit-comparison-benchmark)</sup>
 
 <p align="center">
@@ -42,6 +44,12 @@ Runs 100% offline/on-device. Highly performant: full detection runs in ~8ms per 
 - The <a href="https://github.com/hugocornellier/face_detection_tflite/blob/main/example_web/lib/main.dart" target="_blank">web example</a> provides a complete web demo
 
 ## Quick Start
+
+First bundle the models your app uses (see [Getting the models](#getting-the-models)):
+
+```bash
+dart run face_detection_tflite:download_models
+```
 
 ```dart
 import 'package:face_detection_tflite/face_detection_tflite.dart';
@@ -79,9 +87,167 @@ Pick the method that matches the input you already have. Each returns `Future<Li
 
 > `detectFacesFromBytes` decodes a compressed image file; `detectFacesFromMatBytes` takes already-decoded pixels and so requires `width`/`height`. Same `Uint8List` type, different content.
 
+## Getting the models
+
+The package ships no model files. By default your app bundles the models it
+uses at build time, and `initialize()` reads them from the app's assets with no
+network at runtime. Runtime downloads are opt-in.
+
+| File | Size | Needed for |
+|------|------|------------|
+| `face_detection_back.tflite` | 0.3 MB | `FaceDetectionModel.backCamera` (the default) |
+| `face_detection_front.tflite` | 0.2 MB | `FaceDetectionModel.frontCamera` |
+| `face_detection_short_range.tflite` | 0.2 MB | `FaceDetectionModel.shortRange` |
+| `face_detection_full_range.tflite` | 1.1 MB | `FaceDetectionModel.full` |
+| `face_detection_full_range_sparse.tflite` | 0.7 MB | `FaceDetectionModel.fullSparse` |
+| `face_landmark.tflite` | 2.4 MB | `standard` and `full` modes (mesh) |
+| `iris_landmark.tflite` | 2.6 MB | `full` mode (iris, eye mesh) |
+| `face_blendshapes.tflite` | 1.0 MB | `full` mode (blendshapes, smile and eye-open probabilities) |
+| `intel0095_float32.tflite` | 4.5 MB | face embeddings (`getFaceEmbedding` and friends) |
+| `selfie_segmenter.tflite` | 0.2 MB | `SegmentationModel.general` (the default) |
+| `selfie_segmenter_landscape.tflite` | 0.3 MB | `SegmentationModel.landscape` |
+| `selfie_multiclass.tflite` | 16.4 MB | `SegmentationModel.multiclass` |
+
+Models load lazily: `initialize()` loads the detection model, the mesh, iris
+and blendshape models load on the first `standard` or `full` call, the
+segmentation model on `initializeSegmentation()` (or `withSegmentation: true`),
+and the embedding model on the first embedding call.
+`FaceDetector.modelFilesFor(model: ..., mode: ..., withSegmentation: ...,
+segmentationModel: ..., withEmbedding: ...)` returns the files a configuration
+needs, and `dart run face_detection_tflite:download_models --list` prints the
+table with SHA-256 sums. Each file's source and licence is in
+[Model sources and licences](#model-sources-and-licences).
+
+The files come from the
+[`models-v2` release](https://github.com/hugocornellier/face_detection_tflite/releases/tag/models-v2),
+with every file except `intel0095_float32.tflite` also on
+[Hugging Face](https://huggingface.co/hugocornellier/face_detection_tflite-models)
+as a backup host. Every file is checked against its SHA-256, whichever host
+served it.
+
+**A. Bundled, chosen for you (the default)**
+
+From your app's root folder:
+
+```bash
+dart run face_detection_tflite:download_models
+```
+
+The command scans your `lib/` for the face_detection_tflite API you use
+(`FaceDetector.create`, `FaceDetectionModel.frontCamera`, `withSegmentation:
+true`, `getFaceEmbedding`, ...), prints what it found and why, downloads only
+those files into `assets/face_detection_tflite/models/` and adds that folder to
+your `pubspec.yaml` assets (`--no-pubspec` to skip). When a choice is not a
+constant (for example `model: userChoice`), it bundles every model that choice
+could need. Then:
+
+```dart
+final detector = await FaceDetector.create(); // = models: FaceModels.bundled()
+```
+
+Run the command again whenever you change which models your code uses.
+
+**B. Bundled, chosen by you**
+
+```bash
+dart run face_detection_tflite:download_models --models face_detection_back.tflite,face_landmark.tflite
+# or every file:
+dart run face_detection_tflite:download_models --all
+```
+
+The runtime code is the same as A. Asking for a model that was not bundled
+throws a `FaceModelException` with reason `notBundled`, whose message gives the
+exact command and `pubspec.yaml` line that add it.
+
+**C. Downloaded at runtime**
+
+No build step. The files are downloaded on first use (or when you call
+`download`), checked and cached in the app's support folder (browser storage
+on the web):
+
+```dart
+final models = FaceModels.download();
+final files = FaceDetector.modelFilesFor(withEmbedding: true);
+if ((await models.missing(files)).isNotEmpty) {
+  await models.download(files, onProgress: (p) {
+    print('${p.file}: ${(p.fraction * 100).round()}%'); // reaches 1.0
+  });
+}
+final detector = await FaceDetector.create(models: models);
+// models.isAvailable(file), models.remove(file), models.clearCache()
+```
+
+Each host gets 3 attempts (backoff 1 s, 2 s, 4 s) for network errors,
+timeouts, HTTP 408, 429 and 5xx and wrong bytes; a 403 or 404 moves to the
+next host at once. `hosts:` replaces the default hosts; spread
+`FaceModels.defaultHosts` to keep them as fallbacks:
+
+```dart
+FaceModels.download(
+  hosts: ['https://models.example.com/face', ...FaceModels.defaultHosts],
+  attemptsPerHost: 3,
+  timeout: const Duration(seconds: 30),
+);
+```
+
+A host is a base URL; the file name is appended to it. Your own host can serve
+any subset of the files: the SHA-256 check makes every host safe.
+
+**D. Some bundled, some downloaded, the rest excluded**
+
+Bundle what every user needs (the `--models` line of B, or A), download the
+embedding model only for users who turn on face recognition, and never fetch
+anything else:
+
+```dart
+final models = FaceModels.bundledThenDownload(
+  allowedModels: {'intel0095_float32.tflite'},
+);
+final detector = await FaceDetector.create(models: models);
+```
+
+Bundled files are read from the assets; files in `allowedModels` are
+downloaded as in C. Anything else fails at once with reason `notAllowed`,
+without touching the network.
+
+**Your own source**
+
+```dart
+final models = FaceModels.custom((file) => myStorage.read(file));
+final detector = await FaceDetector.create(models: models);
+```
+
+The function gets a file name from the table above and returns its bytes
+(your own server with authentication, an expansion file, ...).
+
+`initializeSegmentation(models: ...)` takes the same parameter and defaults to
+the detector's.
+
+### Network notes for runtime downloads (C and D)
+
+- **Android:** release builds need
+  `<uses-permission android:name="android.permission.INTERNET"/>` in
+  `android/app/src/main/AndroidManifest.xml` (debug builds have it already).
+- **macOS:** a sandboxed app needs
+  `<key>com.apple.security.network.client</key><true/>` in both
+  `macos/Runner/DebugProfile.entitlements` and `Release.entitlements`.
+- **iOS, Linux, Windows:** nothing to add.
+- **Web:** hosts must send CORS headers. The web default hosts
+  (`raw.githubusercontent.com` and Hugging Face) do; GitHub release downloads
+  do not.
+
+Without network access the download fails with a `FaceModelException` whose
+first line sums up every attempt (for example `GitHub 3x offline; Hugging Face
+3x offline`) and then says what to fix. Bundle the models (A or B) for apps
+that must work offline.
+
+| Exception | When |
+|-----------|------|
+| `FaceModelException` | A model file cannot be loaded. `reason` is a `ModelErrorReason` (`notBundled`, `notAllowed`, `offline`, `timeout`, `notFound`, `httpError`, `checksumMismatch`, `cacheWriteFailed`); `attempts` lists every host tried; `message` names the file and what to do |
+
 ## Models
 
-All TFLite models are sourced from Google's [MediaPipe](https://mediapipe.dev/) framework. The one exception is `mobilefacenet.tflite`, which is based on [MobileFaceNets](https://arxiv.org/abs/1804.07573). Where available, official model cards are archived in [`doc/model_cards/`](doc/model_cards/):
+All TFLite models are sourced from Google's [MediaPipe](https://mediapipe.dev/) framework. The one exception is the face embedding model `intel0095_float32.tflite`, Intel's OpenVINO `face-reidentification-retail-0095` (Apache 2.0, see [Model sources and licences](#model-sources-and-licences)). Where available, official model cards are archived in [`doc/model_cards/`](doc/model_cards/):
 
 | Model | File | Model Card |
 |-------|------|------------|
@@ -93,9 +259,91 @@ All TFLite models are sourced from Google's [MediaPipe](https://mediapipe.dev/) 
 | Face Blendshapes (52-coefficient) | `face_blendshapes.tflite` | [blendshape_v2_model_card.pdf](doc/model_cards/blendshape_v2_model_card.pdf) · [official PDF](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20Blendshape%20V2.pdf) |
 | Selfie Segmentation | `selfie_segmenter.tflite`, `selfie_segmenter_landscape.tflite` | [selfie_segmentation_model_card.pdf](doc/model_cards/selfie_segmentation_model_card.pdf) · [mediapipe.page.link/selfiesegmentation-mc](https://mediapipe.page.link/selfiesegmentation-mc) |
 | Multiclass Segmentation | `selfie_multiclass.tflite` | [multiclass_segmentation_model_card.pdf](doc/model_cards/multiclass_segmentation_model_card.pdf) |
-| Face Embedding (192-dim) | `mobilefacenet.tflite` | [mobilefacenet_paper.pdf](doc/model_cards/mobilefacenet_paper.pdf) · [arXiv 1804.07573](https://arxiv.org/abs/1804.07573) |
+| Face Embedding (256-dim) | `intel0095_float32.tflite` | [Intel model card](https://github.com/openvinotoolkit/open_model_zoo/blob/master/models/intel/face-reidentification-retail-0095/README.md) · [About the face embedding model](#about-the-face-embedding-model) |
 
-`face_blendshapes.tflite` (955,312 bytes, SHA-256 `4f36dded049db18d76048567439b2a7f58f1daabc00d78bfe8f3ad396a2d2082`) is extracted from Google's official `face_landmarker.task` float16 v1 bundle. All models are Apache 2.0 licensed.
+`face_blendshapes.tflite` (955,312 bytes, SHA-256 `4f36dded049db18d76048567439b2a7f58f1daabc00d78bfe8f3ad396a2d2082`) is extracted from Google's official `face_landmarker.task` float16 v1 bundle.
+
+## Model sources and licences
+
+The Dart code in this package is Apache 2.0 (see [`LICENSE`](LICENSE)). The model files are separate works with their own licences, listed here file by file. Every detection, mesh, iris, blendshape and segmentation file is a Google MediaPipe model under Apache 2.0. The face embedding model, `intel0095_float32.tflite`, is Intel's Apache 2.0 `face-reidentification-retail-0095`; read the note on its training data below the table.
+
+| File | What it does | Original source (exact version) | Maker | Code licence | Weights licence | Training data and its terms | Commercial use | Our modifications | SHA-256 (first 16) |
+|---|---|---|---|---|---|---|---|---|---|
+| `face_detection_front.tflite` | Face detector, front camera / short range (BlazeFace) | https://storage.googleapis.com/mediapipe-assets/face_detection_short_range.tflite | Google LLC (MediaPipe) | Apache-2.0 | Apache-2.0 ([model card](https://storage.googleapis.com/mediapipe-assets/MediaPipe%20BlazeFace%20Model%20Card%20(Short%20Range).pdf)) | Described in Google's model card | Yes (Apache-2.0 conditions) | None (same bytes as `face_detection_short_range.tflite`) | `3bc182eb9f33925d` |
+| `face_detection_short_range.tflite` | Face detector, short range (BlazeFace) | https://storage.googleapis.com/mediapipe-assets/face_detection_short_range.tflite | Google LLC (MediaPipe) | Apache-2.0 | Apache-2.0 (same card) | Described in Google's model card | Yes (Apache-2.0 conditions) | None | `3bc182eb9f33925d` |
+| `face_detection_back.tflite` | Face detector, back camera (BlazeFace) | https://github.com/google-ai-edge/mediapipe/blob/b133b0f200/mediapipe/models/face_detection_back.tflite (commit b133b0f200) | Google LLC (MediaPipe) | Apache-2.0 | Apache-2.0 (MediaPipe repository) | Described in Google's model card | Yes (Apache-2.0 conditions) | None | `e376cf6b168d5ece` |
+| `face_detection_full_range.tflite` | Face detector, full range (BlazeFace) | https://storage.googleapis.com/mediapipe-assets/modules/face_detection/face_detection_full_range.tflite | Google LLC (MediaPipe) | Apache-2.0 | Apache-2.0 ([model card](https://storage.googleapis.com/mediapipe-assets/MediaPipe%20BlazeFace%20Model%20Card%20(Full%20Range).pdf)) | Described in Google's model card | Yes (Apache-2.0 conditions) | None | `99bf9494d84f50ac` |
+| `face_detection_full_range_sparse.tflite` | Face detector, full range, sparse (BlazeFace) | https://storage.googleapis.com/mediapipe-assets/modules/face_detection/face_detection_full_range_sparse.tflite | Google LLC (MediaPipe) | Apache-2.0 | Apache-2.0 ([model card](https://storage.googleapis.com/mediapipe-assets/MediaPipe%20BlazeFace%20Sparse%20Model%20Card%20(Full%20Range).pdf)) | Described in Google's model card | Yes (Apache-2.0 conditions) | None | `671dd2f9ed11a784` |
+| `face_landmark.tflite` | 468-point face mesh | https://storage.googleapis.com/mediapipe-assets/models/face_landmark.tflite | Google LLC (MediaPipe) | Apache-2.0 | Apache-2.0 ([Face Mesh V2 card](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20MediaPipe%20Face%20Mesh%20V2.pdf)) | Described in Google's model card | Yes (Apache-2.0 conditions) | None | `2efcb4f4de43c761` |
+| `iris_landmark.tflite` | Iris landmarks | https://storage.googleapis.com/mediapipe-assets/iris_landmark.tflite | Google LLC (MediaPipe) | Apache-2.0 | Apache-2.0 (Iris model card, archived in [`doc/model_cards/`](doc/model_cards/)) | Described in Google's model card | Yes (Apache-2.0 conditions) | None | `d1744d2a09c25f50` |
+| `face_blendshapes.tflite` | 52 blendshape coefficients | Member `face_blendshapes.tflite` of https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task (float16, version 1) | Google LLC (MediaPipe) | Apache-2.0 | Apache-2.0 ([Blendshape V2 card](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20Blendshape%20V2.pdf)) | Described in Google's model card | Yes (Apache-2.0 conditions) | Extracted from the `.task` zip as stored; bytes unchanged | `4f36dded049db18d` |
+| `selfie_segmenter.tflite` | Person/background segmentation, 256x256 | https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite (float16, version 1) | Google LLC (MediaPipe) | Apache-2.0 | Apache-2.0 ([Selfie Segmentation card](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20MediaPipe%20Selfie%20Segmentation.pdf)) | Described in Google's model card | Yes (Apache-2.0 conditions) | None | `191ac9529ae506ee` |
+| `selfie_segmenter_landscape.tflite` | Person/background segmentation, 144x256 | https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter_landscape/float16/1/selfie_segmenter_landscape.tflite (float16, version 1) | Google LLC (MediaPipe) | Apache-2.0 | Apache-2.0 (same card) | Described in Google's model card | Yes (Apache-2.0 conditions) | None | `490e9ea734313e0d` |
+| `selfie_multiclass.tflite` | Multiclass segmentation | https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite (float32, version 1) | Google LLC (MediaPipe) | Apache-2.0 | Apache-2.0 ([Multiclass Segmentation card](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20Multiclass%20Segmentation.pdf)) | Described in Google's model card | Yes (Apache-2.0 conditions) | Renamed only | `c6748b1253a99067` |
+| `intel0095_float32.tflite` | 256-dimension face embedding (face recognition) | Intel OpenVINO Open Model Zoo [`face-reidentification-retail-0095`](https://github.com/openvinotoolkit/open_model_zoo/blob/master/models/intel/face-reidentification-retail-0095/README.md) (model files of OMZ release 2023.0), converted from Intel's PyTorch training checkpoint [`Mobilenet_se_focal_121000.pt`](https://download.01.org/openvinotoolkit/open_model_zoo/training_toolbox_pytorch/models/fr/Mobilenet_se_focal_121000.pt) | Intel Corporation | Apache-2.0 ([open_model_zoo](https://github.com/openvinotoolkit/open_model_zoo/blob/master/LICENSE); training code [face_recognition.pytorch](https://github.com/grib0ed0v/face_recognition.pytorch), Apache-2.0) | Apache-2.0 (the model's `model.yml` names the open_model_zoo licence) | Not named by Intel. Most likely VGGFace2: the checkpoint's classifier has 9,131 classes, VGGFace2's identity count, and Intel's training toolbox trains on VGGFace2. VGGFace2's 2019 page: "available to download for commercial/research purposes under a Creative Commons Attribution-ShareAlike 4.0 International License. The copyright remains with the original owners of the image." Oxford has since withdrawn the dataset. | Yes under the Apache-2.0 weights licence; see the training-data note below | Converted by this package to float32 TFLite (no quantisation), input changed to RGB in [-1, 1] (see below) | `0dd1addf3b165e61` |
+
+### About the face embedding model
+
+- The face embedding model is `intel0095_float32.tflite`, Intel's
+  [`face-reidentification-retail-0095`](https://github.com/openvinotoolkit/open_model_zoo/blob/master/models/intel/face-reidentification-retail-0095/README.md)
+  from the OpenVINO Open Model Zoo (model files of release 2023.0), made by
+  Intel Corporation. It is a MobileNet V2 style network with squeeze-excitation
+  blocks and PReLU, 128x128 input, 256-value output.
+- Code licence Apache-2.0 (open_model_zoo, and the training code
+  face_recognition.pytorch). Weights licence Apache-2.0: the model's
+  `model.yml` gives `license:
+  https://raw.githubusercontent.com/openvinotoolkit/open_model_zoo/master/LICENSE`,
+  the Apache License 2.0.
+- Training data: Intel's model card does not name it. It is most likely
+  VGGFace2: the checkpoint's classifier head has exactly 9,131 classes, the
+  identity count of VGGFace2, and Intel's training toolbox README trains on
+  VGGFace2. VGGFace2's page in 2019 said: "available to download for
+  commercial/research purposes under a Creative Commons Attribution-ShareAlike
+  4.0 International License. The copyright remains with the original owners of
+  the image." Oxford has since withdrawn the dataset and today's page shows no
+  licence. Commercial use: allowed by the Apache-2.0 weights licence. Whether
+  the ShareAlike terms or the image copyright reach trained weights is a legal
+  question this package cannot answer for you; check it for your use.
+- Our modifications: converted from Intel's PyTorch checkpoint
+  `Mobilenet_se_focal_121000.pt` (the training toolbox's published weights).
+  A wrapper maps the package's input (RGB in [-1, 1], NHWC) to the RGB/255 the
+  checkpoint expects; it was exported to ONNX (PyTorch 2.15.0, opset 17,
+  onnxsim 0.6.5) and converted with onnx2tf 2.6.9 and TensorFlow 2.22.0 to a
+  float32 TFLite file (no quantisation, builtin ops only). Its output matches
+  Intel's OpenVINO IR (release 2023.0, FP32) to cosine similarity 0.99994 or
+  better on LFW face crops.
+- It replaces `mobilefacenet.tflite` (the sirius-ai/MobileFaceNet_TF checkpoint
+  trained on InsightFace MS1M-V2, non-commercial research use only), which is
+  no longer used or published by this package. Embeddings from the old and new
+  model are not comparable: re-enrol stored faces.
+- **Not loaded unless you use it.** The embedding model is never downloaded,
+  bundled or loaded unless your app calls an embedding method
+  (`getFaceEmbedding`, `getFaceEmbeddings`, `getFaceEmbeddingFromMat`,
+  `getFaceEmbeddingFromMatBytes`). Detection, mesh, iris, blendshapes and
+  segmentation do not need it. `dart run face_detection_tflite:download_models`
+  with no flags bundles it only if your code calls one of those methods;
+  `--all` includes it. Embedding methods are not available on web, so web apps
+  never fetch it.
+- **It is a biometric model.** Face embeddings identify people. Apps that use
+  them have data-protection duties (for example GDPR and BIPA-type laws)
+  whatever the model licence says. Google's face model cards also state: "Any
+  form of surveillance or identity recognition is explicitly out of scope and
+  not enabled by this technology." That sentence is about Google's models; the
+  embedding model is not one of them.
+
+### What your app must do
+
+- **Apache-2.0 files (every file above):** give your users a copy of the Apache License 2.0 and keep the attribution to Google LLC / MediaPipe and Intel Corporation. Reproducing this package's [`NOTICE`](NOTICE) in your app's licences screen does both. Flutter's built-in licence page collects each package's `LICENSE` file but not a file named `NOTICE`, so this package adds the `NOTICE` text to `LicenseRegistry` itself (under "face_detection_tflite models") the first time it loads a model; `showLicensePage` shows it.
+- **`intel0095_float32.tflite`:** it is a biometric model; see the note above.
+- If you modify a model file and redistribute it, Apache-2.0 section 4(b) requires a prominent notice that you changed it.
+
+### Where the files are hosted
+
+This package ships no model files on pub.dev. Each file is published unchanged as an asset of the [`models-v2` GitHub release](https://github.com/hugocornellier/face_detection_tflite/releases/tag/models-v2) (with `LICENSE` and `NOTICE`), and all except `intel0095_float32.tflite` are mirrored on Hugging Face at [hugocornellier/face_detection_tflite-models](https://huggingface.co/hugocornellier/face_detection_tflite-models), pinned to commit `bab8d9181edf24432bf2dd121f557d6f8289a1ef`. `intel0095_float32.tflite` is on GitHub only for now. On the web the GitHub files are fetched from `raw.githubusercontent.com` at the `models-v2` tag, because GitHub release downloads send no CORS headers. Whichever host a file comes from, the downloader and `dart run face_detection_tflite:download_models` check it against the SHA-256 in this package's built-in table.
+
+### Only the models you use
+
+An app gets only the models its code uses. `dart run face_detection_tflite:download_models` with no flags scans your `lib/` code and bundles only those files. At runtime, `initialize()` loads only what your configuration needs, and optional features (blendshapes, segmentation, embeddings) load on first use of their API.
 
 ## Bounding Boxes
 
@@ -901,9 +1149,11 @@ Passing a negative value throws `ArgumentError` before any model loads.
 
 ## Face Recognition (Embeddings) 
 
-Generate 192-dimensional identity vectors to compare faces across images. Useful for identifying the same person in different photos.
+The embedding model is a biometric model: Intel's `face-reidentification-retail-0095` (Apache 2.0 weights; see [About the face embedding model](#about-the-face-embedding-model) for its training data and your data-protection duties). It loads on the first embedding call, never before.
 
-Alignment is handled for you: pass the full image plus the detected `Face`, and the library uses the face's eye landmarks to affine-warp a straightened, scaled crop that is fed to the embedding model. You do not need to crop or align the face yourself. This corrects in-plane rotation and scale (not yaw/pitch), and applies to every embedding method (`getFaceEmbedding`, `getFaceEmbeddingFromMat`, `getFaceEmbeddingFromMatBytes`, `getFaceEmbeddings`). The `Face` must be a real detection result with eye landmarks, or the call throws.
+Generate 256-dimensional, L2-normalised identity vectors to compare faces across images. Useful for identifying the same person in different photos. Embeddings from 6.x (`mobilefacenet.tflite`, 192 values) are not comparable with these: re-embed stored faces.
+
+Alignment is handled for you: pass the full image plus the detected `Face`, and the library uses the face's landmarks (both eyes, the nose tip and the mouth centre) to fit a similarity transform to the model's face template and affine-warp a 128x128 crop that is fed to the embedding model. You do not need to crop or align the face yourself. This corrects in-plane rotation and scale (not yaw/pitch), and applies to every embedding method (`getFaceEmbedding`, `getFaceEmbeddingFromMat`, `getFaceEmbeddingFromMatBytes`, `getFaceEmbeddings`). The `Face` must be a real detection result with eye landmarks, or the call throws.
 
 ```dart
 final detector = await FaceDetector.create();
@@ -924,10 +1174,13 @@ for (final face in faces) {
 await detector.dispose();
 ```
 
-**Similarity thresholds:**
-- `> 0.6`, Very likely same person
-- `> 0.5`, Probably same person
-- `< 0.3`, Different people
+**Similarity thresholds** (cosine similarity, measured on LFW and AgeDB-30 with this package's alignment):
+- `>= 0.34`, same person at a false accept rate of 1 in 1,000 on LFW (a good default for verification)
+- `>= 0.27`, the most accurate single threshold on LFW
+- `>= 0.22`, the most accurate single threshold on AgeDB-30 (large age gaps); more false matches
+- Below `0.22`, different people
+
+Pick a higher threshold when a false match costs more than a missed one.
 
 Also available: `FaceDetector.faceDistance()` for Euclidean distance, and batch processing with `getFaceEmbeddings()`.
 

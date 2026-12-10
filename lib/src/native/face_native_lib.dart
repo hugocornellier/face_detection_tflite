@@ -22,10 +22,14 @@ import '../shared/face_types.dart';
 import '../shared/face_gates.dart';
 import '../shared/face_tracker.dart';
 import '../shared/face_model_config.dart';
+import '../shared/face_model_notice.dart';
 import '../shared/blendshape_input.dart';
 // Prefixed: `FaceDetector.eyeRoisFromMesh` is a method with the same name as
 // the shared top-level function it delegates to.
 import '../shared/face_geometry.dart' as geom;
+import '../model_loading/face_detection_tflite_models.dart';
+
+export '../model_loading/face_detection_tflite_model_loading.dart';
 
 export '../dart_registration.dart';
 

@@ -1,6 +1,6 @@
 name: face_detection_tflite
 description: "Advanced face & landmark detection, embedding and segmentation using on-device LiteRT (formerly TensorFlow Lite) models."
-version: 6.10.2
+version: 7.0.0
 
 repository: https://github.com/hugocornellier/face_detection_tflite
 homepage: https://github.com/hugocornellier/face_detection_tflite
@@ -31,6 +31,9 @@ dependencies:
   # profile and release build. Same compatibility-floor role as dartcv4.
   hooks: ^2.0.0
   flutter_litert: ^4.1.1
+  crypto: ^3.0.6
+  http: ^1.3.0
+  path_provider: ^2.1.5
   web: ^1.1.1
   flutter_web_plugins:
     sdk: flutter
@@ -42,19 +45,6 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-  assets:
-    - assets/models/face_detection_back.tflite
-    - assets/models/face_detection_front.tflite
-    - assets/models/face_detection_short_range.tflite
-    - assets/models/face_detection_full_range.tflite
-    - assets/models/face_detection_full_range_sparse.tflite
-    - assets/models/face_landmark.tflite
-    - assets/models/iris_landmark.tflite
-    - assets/models/face_blendshapes.tflite
-    - assets/models/mobilefacenet.tflite
-    - assets/models/selfie_multiclass.tflite
-    - assets/models/selfie_segmenter.tflite
-    - assets/models/selfie_segmenter_landscape.tflite
 
   plugin:
     platforms:

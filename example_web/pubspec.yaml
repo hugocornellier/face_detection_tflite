@@ -30,4 +30,6 @@ dependency_overrides:
 flutter:
   uses-material-design: true
   assets:
+    # Filled by `dart run face_detection_tflite:download_models` (see README).
+    - assets/face_detection_tflite/models/
     - assets/samples/

@@ -32,7 +32,7 @@ void main() {
   Future<bool> checkModels() async {
     try {
       await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/selfie_segmenter.tflite',
+        'assets/face_detection_tflite/models/selfie_segmenter.tflite',
       );
       return true;
     } catch (_) {
@@ -155,18 +155,20 @@ void main() {
       final detector = FaceDetector();
 
       await detector.initialize();
-      expect(detector.isEmbeddingReady, true);
+      // The embedding model loads on the first embedding call.
+      expect(detector.isEmbeddingReady, false);
       final faces1 = await detector.detectFacesFromBytes(
         imageBytes,
         mode: FaceDetectionMode.fast,
       );
       expect(faces1, isNotEmpty);
       final emb1 = await detector.getFaceEmbedding(faces1.first, imageBytes);
-      expect(emb1.length, 192);
+      expect(emb1.length, 256);
+      expect(detector.isEmbeddingReady, true);
 
       detector.dispose();
       await detector.initialize();
-      expect(detector.isEmbeddingReady, true);
+      expect(detector.isEmbeddingReady, false);
 
       final faces2 = await detector.detectFacesFromBytes(
         imageBytes,
@@ -174,7 +176,8 @@ void main() {
       );
       expect(faces2, isNotEmpty);
       final emb2 = await detector.getFaceEmbedding(faces2.first, imageBytes);
-      expect(emb2.length, 192);
+      expect(emb2.length, 256);
+      expect(detector.isEmbeddingReady, true);
 
       // Embeddings from the same face should be similar
       final similarity = FaceDetector.compareFaces(emb1, emb2);
@@ -245,7 +248,7 @@ void main() {
       print('\n--- Testing IrisLandmark.createFromFile ---');
 
       final modelPath = await writeAssetToTempFile(
-        'packages/face_detection_tflite/assets/models/iris_landmark.tflite',
+        'assets/face_detection_tflite/models/iris_landmark.tflite',
         'iris_landmark.tflite',
       );
 
@@ -305,7 +308,7 @@ void main() {
       print('\n--- Testing IrisLandmark.createFromFile with XNNPACK ---');
 
       final modelPath = await writeAssetToTempFile(
-        'packages/face_detection_tflite/assets/models/iris_landmark.tflite',
+        'assets/face_detection_tflite/models/iris_landmark.tflite',
         'iris_landmark.tflite',
       );
 
@@ -350,7 +353,7 @@ void main() {
       print('\n--- Testing IrisLandmark.callWithIsolate ---');
 
       final modelPath = await writeAssetToTempFile(
-        'packages/face_detection_tflite/assets/models/iris_landmark.tflite',
+        'assets/face_detection_tflite/models/iris_landmark.tflite',
         'iris_landmark.tflite',
       );
 
@@ -384,7 +387,7 @@ void main() {
       print('\n--- Testing callWithIsolate with invalid bytes ---');
 
       final modelPath = await writeAssetToTempFile(
-        'packages/face_detection_tflite/assets/models/iris_landmark.tflite',
+        'assets/face_detection_tflite/models/iris_landmark.tflite',
         'iris_landmark.tflite',
       );
 
@@ -546,7 +549,7 @@ void main() {
 
       // Load the general model bytes
       final generalModelData = await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/selfie_segmenter.tflite',
+        'assets/face_detection_tflite/models/selfie_segmenter.tflite',
       );
       final generalModelBytes = generalModelData.buffer.asUint8List();
 
@@ -579,7 +582,7 @@ void main() {
         print('\n--- Testing validateModel=false bypasses validation ---');
 
         final generalModelData = await rootBundle.load(
-          'packages/face_detection_tflite/assets/models/selfie_segmenter.tflite',
+          'assets/face_detection_tflite/models/selfie_segmenter.tflite',
         );
         final generalModelBytes = generalModelData.buffer.asUint8List();
 

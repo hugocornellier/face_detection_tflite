@@ -47,3 +47,7 @@ example_web/build/
 example_web/.dart_tool/
 example_web/.flutter-plugins
 example_web/.flutter-plugins-dependencies
+
+# Web example: models written by `dart run face_detection_tflite:download_models`.
+example_web/assets/face_detection_tflite/models/*
+!example_web/assets/face_detection_tflite/models/.gitkeep

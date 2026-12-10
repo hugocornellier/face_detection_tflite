@@ -81,13 +81,15 @@ void main() {
     print('Similarity: ${bestSimilarity.toStringAsFixed(4)}');
 
     String confidence;
-    if (bestSimilarity > 0.6) {
+    // Thresholds of the intel0095 embedder (LFW): 0.34 is a false accept
+    // rate of 1e-3, 0.27 the best-accuracy cut.
+    if (bestSimilarity > 0.5) {
       confidence = 'HIGH - Very likely the same person';
-    } else if (bestSimilarity > 0.5) {
+    } else if (bestSimilarity > 0.34) {
       confidence = 'MEDIUM-HIGH - Probably the same person';
-    } else if (bestSimilarity > 0.4) {
+    } else if (bestSimilarity > 0.27) {
       confidence = 'MEDIUM - Likely the same person';
-    } else if (bestSimilarity > 0.3) {
+    } else if (bestSimilarity > 0.22) {
       confidence = 'LOW - Possibly the same person';
     } else {
       confidence = 'VERY LOW - Likely different people';

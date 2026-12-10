@@ -85,3 +85,10 @@ example/web/
 example/integration_test/
 example/test_driver/
 example/test/
+
+# Model files: apps get them with `dart run face_detection_tflite:download_models`
+# or at runtime. They stay tracked in git for the models-v1/models-v2 tags.
+assets/models/*.tflite
+
+# Web harness for the model-loading tests.
+test_harness/

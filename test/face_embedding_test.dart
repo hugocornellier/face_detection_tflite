@@ -9,7 +9,7 @@ import 'test_config.dart';
 /// Tests cover:
 /// - cosineSimilarity() - distance metric for face comparison
 /// - euclideanDistance() - alternative distance metric
-/// - computeEmbeddingAlignment() - alignment parameter computation
+/// - computeEmbeddingTransform() - the face alignment for the embedder
 /// - Edge cases and error handling
 void main() {
   globalTestSetup();
@@ -88,13 +88,13 @@ void main() {
       expect(similarity, closeTo(1.0, 0.0001));
     });
 
-    test('should handle typical face embedding dimension (192)', () {
+    test('should handle the face embedding dimension (256)', () {
       final random = math.Random(42);
       final a = Float32List.fromList(
-        List.generate(192, (_) => random.nextDouble()),
+        List.generate(256, (_) => random.nextDouble()),
       );
       final b = Float32List.fromList(
-        List.generate(192, (_) => random.nextDouble()),
+        List.generate(256, (_) => random.nextDouble()),
       );
 
       final similarity = FaceEmbedding.cosineSimilarity(a, b);
@@ -163,7 +163,7 @@ void main() {
       expect(distAB, closeTo(distBA, 0.0001));
     });
 
-    test('should handle typical face embedding dimension (192)', () {
+    test('should handle the face embedding dimension (256)', () {
       final random = math.Random(42);
       List<double> randomUnit(int dim) {
         final v = List.generate(dim, (_) => random.nextDouble() - 0.5);
@@ -171,8 +171,8 @@ void main() {
         return v.map((x) => x / norm).toList();
       }
 
-      final a = Float32List.fromList(randomUnit(192));
-      final b = Float32List.fromList(randomUnit(192));
+      final a = Float32List.fromList(randomUnit(256));
+      final b = Float32List.fromList(randomUnit(256));
 
       final distance = FaceEmbedding.euclideanDistance(a, b);
 
@@ -232,7 +232,7 @@ void main() {
       'identical embeddings should have similarity 1.0 and distance 0.0',
       () {
         final embedding = Float32List.fromList(
-          List.generate(192, (i) => math.sin(i.toDouble())),
+          List.generate(256, (i) => math.sin(i.toDouble())),
         );
 
         double norm = 0.0;
@@ -253,85 +253,139 @@ void main() {
     );
   });
 
-  group('computeEmbeddingAlignment', () {
-    test('should compute correct alignment for horizontal eyes', () {
-      final alignment = computeEmbeddingAlignment(
+  group('computeEmbeddingTransform', () {
+    // The ArcFace 5-point template (112x112 crop), and where each point
+    // lands in the 128x128 Intel crop: ((x - 8) * 128 / 96, y * 128 / 112).
+    const arc = <List<double>>[
+      [38.2946, 51.6963],
+      [73.5318, 51.5014],
+      [56.0252, 71.7366],
+      [41.5493, 92.3655],
+      [70.7299, 92.2041],
+    ];
+    List<double> target(List<double> p, [int r = 128]) => [
+      (p[0] - 8) * r / 96,
+      p[1] * r / 112,
+    ];
+    final List<double> mouthCentre = [
+      (arc[3][0] + arc[4][0]) / 2,
+      (arc[3][1] + arc[4][1]) / 2,
+    ];
+    List<double> apply(List<double> m, double x, double y) => [
+      m[0] * x + m[1] * y + m[2],
+      m[3] * x + m[4] * y + m[5],
+    ];
+    void expectPoint(List<double> got, List<double> want) {
+      expect(got[0], closeTo(want[0], 1e-6));
+      expect(got[1], closeTo(want[1], 1e-6));
+    }
+
+    test('eyes already on the template map to the crop targets', () {
+      final m = computeEmbeddingTransform(
+        leftEye: Point(arc[0][0], arc[0][1]),
+        rightEye: Point(arc[1][0], arc[1][1]),
+      );
+      expect(m, hasLength(6));
+      expectPoint(apply(m, arc[0][0], arc[0][1]), target(arc[0]));
+      expectPoint(apply(m, arc[1][0], arc[1][1]), target(arc[1]));
+    });
+
+    test('the 2-point fit puts both eyes exactly on their targets', () {
+      final m = computeEmbeddingTransform(
+        leftEye: Point(310.0, 420.0),
+        rightEye: Point(402.5, 395.0),
+      );
+      expectPoint(apply(m, 310.0, 420.0), target(arc[0]));
+      expectPoint(apply(m, 402.5, 395.0), target(arc[1]));
+    });
+
+    test('the 4-point fit recovers an exact similarity', () {
+      // Place the template points in an image with a known similarity
+      // (scale 2.3, rotation 25 degrees, shift), then fit them back.
+      final double a = 2.3 * math.cos(25 * math.pi / 180);
+      final double b = 2.3 * math.sin(25 * math.pi / 180);
+      Point place(List<double> p) =>
+          Point(a * p[0] - b * p[1] + 140.0, b * p[0] + a * p[1] + 60.0);
+      final le = place(arc[0]);
+      final re = place(arc[1]);
+      final nose = place(arc[2]);
+      final mouth = place(mouthCentre);
+      final m = computeEmbeddingTransform(
+        leftEye: le,
+        rightEye: re,
+        noseTip: nose,
+        mouth: mouth,
+      );
+      expectPoint(apply(m, le.x, le.y), target(arc[0]));
+      expectPoint(apply(m, re.x, re.y), target(arc[1]));
+      expectPoint(apply(m, nose.x, nose.y), target(arc[2]));
+      expectPoint(apply(m, mouth.x, mouth.y), target(mouthCentre));
+    });
+
+    test('without a nose tip or mouth it uses the two eyes', () {
+      final twoPoint = computeEmbeddingTransform(
         leftEye: Point(100.0, 100.0),
-        rightEye: Point(200.0, 100.0),
+        rightEye: Point(160.0, 110.0),
       );
-
-      expect(alignment.theta, closeTo(0.0, 0.0001));
-      expect(alignment.size, closeTo(250.0, 0.1));
-      expect(alignment.cx, closeTo(150.0, 1.0));
-      expect(alignment.cy, greaterThan(100.0));
-    });
-
-    test('should compute correct alignment for rotated eyes', () {
-      final eyeDist = 100.0;
-      final dx = eyeDist * math.cos(math.pi / 4);
-      final dy = eyeDist * math.sin(math.pi / 4);
-
-      final alignment = computeEmbeddingAlignment(
+      final noMouth = computeEmbeddingTransform(
         leftEye: Point(100.0, 100.0),
-        rightEye: Point(100.0 + dx, 100.0 + dy),
+        rightEye: Point(160.0, 110.0),
+        noseTip: Point(130.0, 140.0),
       );
-
-      expect(alignment.theta, closeTo(math.pi / 4, 0.01));
-      expect(alignment.size, closeTo(eyeDist * 2.5, 0.1));
+      for (int i = 0; i < 6; i++) {
+        expect(noMouth[i], closeTo(twoPoint[i], 1e-12));
+      }
     });
 
-    test('should handle vertical eyes (90 degree rotation)', () {
-      final alignment = computeEmbeddingAlignment(
+    test('outputSize scales the crop targets', () {
+      final m = computeEmbeddingTransform(
+        leftEye: Point(50.0, 80.0),
+        rightEye: Point(90.0, 80.0),
+        outputSize: 256,
+      );
+      expectPoint(apply(m, 50.0, 80.0), target(arc[0], 256));
+      expectPoint(apply(m, 90.0, 80.0), target(arc[1], 256));
+    });
+
+    test('the transform keeps a rotated face upright', () {
+      // Eyes on a 45 degree line: the fitted rotation undoes it, so the
+      // eyes land on the same row of the crop.
+      final m = computeEmbeddingTransform(
         leftEye: Point(100.0, 100.0),
-        rightEye: Point(100.0, 200.0),
+        rightEye: Point(170.0, 170.0),
       );
+      final l = apply(m, 100.0, 100.0);
+      final r = apply(m, 170.0, 170.0);
+      expect((l[1] - r[1]).abs(), lessThan(0.5));
+      expect(r[0], greaterThan(l[0]));
+    });
+  });
 
-      expect(alignment.theta, closeTo(math.pi / 2, 0.01));
+  group('similarityTransformFit', () {
+    test('maps two points exactly', () {
+      final s = similarityTransformFit(
+        [0.0, 0.0, 10.0, 0.0],
+        [5.0, 5.0, 5.0, 25.0],
+      );
+      expect(s[0] * 10.0 + s[1] * 0.0 + s[2], closeTo(5.0, 1e-9));
+      expect(s[3] * 10.0 + s[4] * 0.0 + s[5], closeTo(25.0, 1e-9));
+      expect(s[2], closeTo(5.0, 1e-9));
+      expect(s[5], closeTo(5.0, 1e-9));
+      // Pure similarity: [a, -b, tx, b, a, ty].
+      expect(s[1], closeTo(-s[3], 1e-12));
+      expect(s[0], closeTo(s[4], 1e-12));
     });
 
-    test('should handle inverted eyes (negative angle)', () {
-      final alignment = computeEmbeddingAlignment(
-        leftEye: Point(100.0, 100.0),
-        rightEye: Point(200.0, 50.0),
+    test('rejects coincident or mismatched points', () {
+      expect(
+        () =>
+            similarityTransformFit([1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0]),
+        throwsArgumentError,
       );
-
-      expect(alignment.theta, lessThan(0.0));
-    });
-
-    test('should compute consistent size regardless of position', () {
-      const eyeDist = 80.0;
-
-      final alignment1 = computeEmbeddingAlignment(
-        leftEye: Point(0.0, 0.0),
-        rightEye: Point(eyeDist, 0.0),
+      expect(
+        () => similarityTransformFit([0.0, 0.0, 1.0, 1.0], [0.0, 0.0]),
+        throwsArgumentError,
       );
-
-      final alignment2 = computeEmbeddingAlignment(
-        leftEye: Point(500.0, 300.0),
-        rightEye: Point(500.0 + eyeDist, 300.0),
-      );
-
-      expect(alignment1.size, closeTo(alignment2.size, 0.01));
-    });
-
-    test('should handle very small eye distance', () {
-      final alignment = computeEmbeddingAlignment(
-        leftEye: Point(100.0, 100.0),
-        rightEye: Point(101.0, 100.0),
-      );
-
-      expect(alignment.size, closeTo(2.5, 0.1));
-      expect(alignment.theta, closeTo(0.0, 0.01));
-    });
-
-    test('should handle very large eye distance', () {
-      final alignment = computeEmbeddingAlignment(
-        leftEye: Point(0.0, 500.0),
-        rightEye: Point(1000.0, 500.0),
-      );
-
-      expect(alignment.size, closeTo(2500.0, 1.0));
-      expect(alignment.theta, closeTo(0.0, 0.01));
     });
   });
 

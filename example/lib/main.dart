@@ -131,6 +131,84 @@ DropdownMenuItem<T> _whiteItem<T>(T value, String label) => DropdownMenuItem<T>(
   child: Text(label, style: const TextStyle(color: Colors.white)),
 );
 
+/// Where the example gets its model files: the copies bundled with
+/// `dart run face_detection_tflite:download_models`, and a verified, cached
+/// download for any other file. One instance, so concurrent loads of a file
+/// share one download.
+final FaceModels exampleModels = FaceModels.bundledThenDownload();
+
+/// The current model download, shown as a banner over every screen; null
+/// when nothing is downloading.
+final ValueNotifier<ModelDownloadProgress?> _modelDownload =
+    ValueNotifier<ModelDownloadProgress?>(null);
+
+/// Downloads the [files] that are neither bundled nor cached yet, so the
+/// banner can show the progress before a detector loads them.
+Future<void> ensureExampleModels(List<String> files) async {
+  if ((await exampleModels.missing(files)).isEmpty) return;
+  try {
+    await exampleModels.download(
+      files,
+      onProgress: (progress) => _modelDownload.value = progress,
+    );
+  } finally {
+    _modelDownload.value = null;
+  }
+}
+
+class _ModelDownloadBanner extends StatelessWidget {
+  final Widget child;
+  const _ModelDownloadBanner({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        child,
+        ValueListenableBuilder<ModelDownloadProgress?>(
+          valueListenable: _modelDownload,
+          builder: (context, progress, _) {
+            if (progress == null) return const SizedBox.shrink();
+            final String mb = (progress.bytes / 1024 / 1024).toStringAsFixed(1);
+            final String total = (progress.totalBytes / 1024 / 1024)
+                .toStringAsFixed(1);
+            return Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Material(
+                color: Colors.black87,
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Downloading ${progress.file}: $mb / $total MB',
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                        const SizedBox(height: 8),
+                        LinearProgressIndicator(
+                          value: progress.totalBytes > 0
+                              ? progress.bytes / progress.totalBytes
+                              : null,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(
@@ -138,6 +216,8 @@ Future<void> main() async {
       debugShowCheckedModeBanner: false,
       title: 'Face Detection Demo',
       theme: ThemeData(colorSchemeSeed: Colors.blue, useMaterial3: true),
+      builder: (context, child) =>
+          _ModelDownloadBanner(child: child ?? const SizedBox.shrink()),
       home: const HomeScreen(),
     ),
   );
@@ -400,9 +480,13 @@ class _ExampleState extends State<Example> {
   Future<void> _initFaceDetector() async {
     try {
       await _faceDetector?.dispose();
+      await ensureExampleModels(
+        FaceDetector.modelFilesFor(model: _detectionModel),
+      );
       _faceDetector = FaceDetector();
       await _faceDetector!.initialize(
         model: _detectionModel,
+        models: exampleModels,
         useCompiledModel: true,
         // Gate off in the detector so the "Detection gates" sliders can filter
         // the full 0..1 range client-side (see _gatedFaces / _minFace*).
@@ -1312,8 +1396,16 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
     await old?.dispose();
     _faceDetector = FaceDetector();
     try {
+      await ensureExampleModels(
+        FaceDetector.modelFilesFor(
+          model: _detectionModel,
+          withSegmentation: true,
+          segmentationModel: _liveSegmentationModel,
+        ),
+      );
       await _faceDetector!.initialize(
         model: _detectionModel,
+        models: exampleModels,
         performanceConfig: _perfConfig,
         useCompiledModel: _useCompiledModel,
         // Gate off in the detector so the "Detection gates" sliders filter the
@@ -1334,6 +1426,7 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
       _faceDetector = FaceDetector();
       await _faceDetector!.initialize(
         model: _detectionModel,
+        models: exampleModels,
         performanceConfig: _perfConfig,
         useCompiledModel: false,
         minFacePresenceConfidence: 0.0,
@@ -1815,6 +1908,7 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
         _faceDetector = FaceDetector();
         await _faceDetector!.initialize(
           model: _detectionModel,
+          models: exampleModels,
           performanceConfig: _perfConfig,
           useCompiledModel: false,
           minFacePresenceConfidence: 0.0,
@@ -2871,6 +2965,7 @@ class _VideoFileScreenState extends State<VideoFileScreen> {
       _detector = null;
       await old?.dispose();
       _detector = await FaceDetector.create(
+        models: exampleModels,
         performanceConfig: const PerformanceConfig.xnnpack(),
         // Gate off in the detector so the "Detection gates" sliders filter the
         // full 0..1 range client-side (see _gatedFaces / _minFace*).
@@ -2896,7 +2991,9 @@ class _VideoFileScreenState extends State<VideoFileScreen> {
 
   Future<void> _initDetector() async {
     try {
+      await ensureExampleModels(FaceDetector.modelFilesFor());
       final detector = await FaceDetector.create(
+        models: exampleModels,
         performanceConfig: const PerformanceConfig.xnnpack(),
         // Gate off in the detector so the "Detection gates" sliders filter the
         // full 0..1 range client-side (see _gatedFaces / _minFace*).
@@ -4414,9 +4511,18 @@ class _EmbeddingsScreenState extends State<EmbeddingsScreen> {
 
   Future<void> _init() async {
     try {
+      // The embedding model loads on the first getFaceEmbedding call;
+      // fetching it here shows the download before a photo is picked.
+      await ensureExampleModels(
+        FaceDetector.modelFilesFor(
+          mode: FaceDetectionMode.fast,
+          withEmbedding: true,
+        ),
+      );
       _detector = FaceDetector();
       await _detector!.initialize(
         model: FaceDetectionModel.backCamera,
+        models: exampleModels,
         useCompiledModel: true,
       );
     } catch (_) {}
@@ -4511,15 +4617,16 @@ class _EmbeddingsScreenState extends State<EmbeddingsScreen> {
     return FaceDetector.compareFaces(a, b);
   }
 
-  /// Maps the raw cosine score (where ~0.6 already means "same person") onto a
-  /// more intuitive 0-100% scale via piecewise-linear interpolation.
+  /// Maps the raw cosine score onto a more intuitive 0-100% scale via
+  /// piecewise-linear interpolation. On LFW, 0.34 is a false accept rate of
+  /// 1e-3 and 0.27 the best-accuracy cut.
   double _calibratedPercent(double cosine) {
     const List<List<double>> anchors = [
       [0.0, 0.0],
-      [0.3, 45.0],
-      [0.5, 72.0],
-      [0.65, 86.0],
-      [0.8, 95.0],
+      [0.22, 40.0],
+      [0.34, 70.0],
+      [0.5, 88.0],
+      [0.7, 97.0],
       [1.0, 100.0],
     ];
     if (cosine <= anchors.first[0]) return 0.0;
@@ -4538,17 +4645,17 @@ class _EmbeddingsScreenState extends State<EmbeddingsScreen> {
   }
 
   _Verdict _verdictFor(double cosine) {
-    if (cosine >= 0.6) {
+    if (cosine >= 0.5) {
       return const _Verdict('Same person', Color(0xFF2E7D32), Icons.verified);
     }
-    if (cosine >= 0.5) {
+    if (cosine >= 0.34) {
       return const _Verdict(
         'Likely the same person',
         Color(0xFF558B2F),
         Icons.thumb_up_alt_outlined,
       );
     }
-    if (cosine >= 0.3) {
+    if (cosine >= 0.22) {
       return const _Verdict('Uncertain', Color(0xFFEF6C00), Icons.help_outline);
     }
     return const _Verdict(

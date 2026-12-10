@@ -167,18 +167,26 @@ class SelfieSegmentation with _TfliteModelDisposable {
   ///   config: SegmentationConfig(model: SegmentationModel.multiclass),
   /// );
   /// ```
+  ///
+  /// [models] says where the model file comes from. Null uses
+  /// [FaceModels.bundled]: the files the app bundled with
+  /// `dart run face_detection_tflite:download_models`. A file that cannot be
+  /// loaded throws a [FaceModelException].
   static Future<SelfieSegmentation> create({
     SegmentationConfig config = const SegmentationConfig(),
+    FaceModels? models,
   }) async {
     final effectiveModel = config.model;
     final modelFile = segmentationModelFile(effectiveModel);
+    registerFaceModelNotice();
+    final Uint8List bytes = await (models ?? FaceModels.bundled()).load(
+      modelFile,
+    );
 
     final obj = await _createWithLoader(
       config: config,
-      loadInterpreter: (options) => Interpreter.fromAsset(
-        'packages/face_detection_tflite/assets/models/$modelFile',
-        options: options,
-      ),
+      loadInterpreter: (options) async =>
+          Interpreter.fromBuffer(bytes, options: options),
       loadErrorCode: SegmentationError.modelNotFound,
       loadErrorPrefix: 'Failed to load model $modelFile',
     );
@@ -199,10 +207,8 @@ class SelfieSegmentation with _TfliteModelDisposable {
   ///
   /// Example:
   /// ```dart
-  /// final bytes = await rootBundle.load('assets/models/selfie_segmenter.tflite');
-  /// final segmenter = await SelfieSegmentation.createFromBuffer(
-  ///   bytes.buffer.asUint8List(),
-  /// );
+  /// final bytes = await FaceModels.bundled().load('selfie_segmenter.tflite');
+  /// final segmenter = await SelfieSegmentation.createFromBuffer(bytes);
   /// ```
   static Future<SelfieSegmentation> createFromBuffer(
     Uint8List modelBytes, {

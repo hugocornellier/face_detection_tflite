@@ -68,6 +68,10 @@ jobs:
         run: flutter pub get
         working-directory: example_web
 
+      - name: Install web harness dependencies
+        run: flutter pub get
+        working-directory: test_harness/model_loading_web
+
       - name: Analyze root package
         run: flutter analyze --fatal-infos .
 
@@ -78,6 +82,10 @@ jobs:
       - name: Analyze web example app
         run: flutter analyze --fatal-infos .
         working-directory: example_web
+
+      - name: Analyze web harness
+        run: flutter analyze --fatal-infos .
+        working-directory: test_harness/model_loading_web
 
   build-android:
     name: Build Android (${{ matrix.flutter-channel }})
@@ -120,6 +128,22 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('example/android/**/*.gradle*', 'android/**/*.gradle*') }}
           restore-keys: gradle-${{ runner.os }}-
 
+      # The package no longer ships its models: the app bundles the ones its
+      # code uses (mode A, auto). The cache key follows the model manifest.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_manifest.dart') }}
+
+      - name: Download example models (mode A, auto)
+        working-directory: example
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          dart run face_detection_tflite:download_models
+          test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
+
       - name: Build APK (debug)
         working-directory: example
         # Retry to ride out the flaky Android NDK side-by-side download
@@ -160,6 +184,22 @@ jobs:
           key: pods-ios-${{ hashFiles('example/ios/Podfile.lock') }}
           restore-keys: pods-ios-
 
+      # The package no longer ships its models: the app bundles the ones its
+      # code uses (mode A, auto). The cache key follows the model manifest.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_manifest.dart') }}
+
+      - name: Download example models (mode A, auto)
+        working-directory: example
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          dart run face_detection_tflite:download_models
+          test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
+
       - name: Build iOS (no codesign)
         run: flutter build ios --debug --no-codesign
         working-directory: example
@@ -179,6 +219,22 @@ jobs:
           channel: ${{ matrix.flutter-channel }}
           cache: true
 
+      # The package no longer ships its models: the app bundles the ones its
+      # code uses (mode A, auto). The cache key follows the model manifest.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_manifest.dart') }}
+
+      - name: Download example models (mode A, auto)
+        working-directory: example
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          dart run face_detection_tflite:download_models
+          test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
+
       - name: Build macOS
         run: flutter build macos --debug
         working-directory: example
@@ -193,10 +249,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # flutter_litert's apt-install action: without the Microsoft apt
+      # sources, with retries and time limits, and from another Ubuntu mirror
+      # when the runner's own one fails (an ubuntu-26.04 image on 2026-12-09
+      # fetched no Ubuntu index at all: "Unable to locate package").
       - name: Install Linux dependencies
-        run: |
-          sudo apt-get update -y
-          sudo apt-get install -y ninja-build libgtk-3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build libgtk-3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 
       - uses: subosito/flutter-action@v2
         with:
@@ -226,6 +286,22 @@ jobs:
           key: opencv-native-linux-dartcv4-${{ steps.dartcv4.outputs.version }}-${{ hashFiles('example/pubspec.yaml') }}
           restore-keys: opencv-native-linux-dartcv4-${{ steps.dartcv4.outputs.version }}-
 
+      # The package no longer ships its models: the app bundles the ones its
+      # code uses (mode A, auto). The cache key follows the model manifest.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_manifest.dart') }}
+
+      - name: Download example models (mode A, auto)
+        working-directory: example
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          dart run face_detection_tflite:download_models
+          test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
+
       - name: Build Linux
         run: flutter build linux --debug
         working-directory: example
@@ -239,6 +315,10 @@ jobs:
         flutter-channel: [stable, beta]
     steps:
       - uses: actions/checkout@v7
+
+      # The Flutter setup below needs unzip, which a windows-2025-vs2026
+      # image (20261207.335.1) no longer has.
+      - uses: ./.github/actions/windows-unzip
 
       - uses: subosito/flutter-action@v2
         with:
@@ -267,6 +347,22 @@ jobs:
           path: example/.dart_tool/hooks_runner/shared
           key: opencv-native-windows-dartcv4-${{ steps.dartcv4.outputs.version }}-${{ hashFiles('example/pubspec.yaml') }}
           restore-keys: opencv-native-windows-dartcv4-${{ steps.dartcv4.outputs.version }}-
+
+      # The package no longer ships its models: the app bundles the ones its
+      # code uses (mode A, auto). The cache key follows the model manifest.
+      - name: Cache example models
+        uses: actions/cache@v6
+        with:
+          path: example/assets/face_detection_tflite/models
+          key: face_detection_tflite-models-example-${{ hashFiles('lib/src/model_loading/face_detection_tflite_model_manifest.dart') }}
+
+      - name: Download example models (mode A, auto)
+        working-directory: example
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          dart run face_detection_tflite:download_models
+          test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
 
       - name: Build Windows
         run: flutter build windows --debug

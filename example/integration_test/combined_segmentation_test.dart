@@ -27,7 +27,7 @@ void main() {
   Future<bool> checkModels() async {
     try {
       await rootBundle.load(
-        'packages/face_detection_tflite/assets/models/selfie_segmenter.tflite',
+        'assets/face_detection_tflite/models/selfie_segmenter.tflite',
       );
       return true;
     } catch (_) {

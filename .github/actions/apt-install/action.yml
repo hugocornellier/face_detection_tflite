@@ -1,0 +1,115 @@
+name: Download Ubuntu packages, switching mirrors
+description: >-
+  Updates apt and downloads the packages under time limits, moving to another
+  Ubuntu mirror when one fails or is too slow, then installs them unless the
+  caller wants the files first. The runner's own mirror held mediapipe_flutter
+  jobs for 25 to 60 minutes on 2026-10-22; this action is the one that repo
+  uses.
+inputs:
+  packages:
+    description: The packages, separated by spaces.
+    required: true
+  install:
+    description: Install the packages once they are downloaded.
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    # GitHub-hosted Ubuntu runners preconfigure Microsoft apt repos
+    # (packages.microsoft.com) that intermittently return 403 / "no longer
+    # signed", which makes "apt-get update" exit 100 even though the build
+    # only needs standard Ubuntu packages. Drop those third-party repos first;
+    # the glob cannot match the main ubuntu.sources file.
+    - name: Drop the Microsoft apt sources
+      shell: bash
+      run: sudo rm -f /etc/apt/sources.list.d/*microsoft* /etc/apt/sources.list.d/*azure*
+    # The ubuntu-26.04 image 20261207.23.1 (2026-12-09) came with no Ubuntu
+    # archive in its apt sources at all, so every mirror below failed in 0 s
+    # with "Unable to locate package". Show what the image has, and when no
+    # source names an Ubuntu archive, write the standard one for this release.
+    - name: Make sure apt has an Ubuntu archive
+      shell: bash
+      run: |
+        echo "Image: ${ImageOS:-?} ${ImageVersion:-?}"
+        ls -l /etc/apt/sources.list /etc/apt/sources.list.d/ 2>&1 || true
+        for f in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+          [ -f "$f" ] && { echo "== $f"; grep -vE '^\s*(#|$)' "$f" || true; }
+        done
+        ok=false
+        if grep -qsE '^(URIs: *|deb +(\[[^]]*\] +)?)https?://[^ ]*ubuntu' \
+          /etc/apt/sources.list /etc/apt/sources.list.d/*; then
+          ok=true
+        fi
+        # A mirror list that is not on disk delivers nothing either.
+        for m in $(grep -hosE 'mirror\+file:[^ ]+' /etc/apt/sources.list /etc/apt/sources.list.d/* | sed 's/^mirror+file://'); do
+          [ -s "$m" ] && ok=true
+        done
+        grep -qsiE '^Enabled: *no' /etc/apt/sources.list.d/ubuntu.sources && ok=false
+        if $ok; then
+          echo 'An Ubuntu archive is configured.'
+        else
+          . /etc/os-release
+          echo "No Ubuntu archive configured; writing one for $VERSION_CODENAME."
+          printf '%s\n' \
+            'Types: deb' \
+            'URIs: http://archive.ubuntu.com/ubuntu' \
+            "Suites: $VERSION_CODENAME $VERSION_CODENAME-updates $VERSION_CODENAME-backports" \
+            'Components: main restricted universe multiverse' \
+            'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
+            '' \
+            'Types: deb' \
+            'URIs: http://security.ubuntu.com/ubuntu' \
+            "Suites: $VERSION_CODENAME-security" \
+            'Components: main restricted universe multiverse' \
+            'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' |
+            sudo tee /etc/apt/sources.list.d/ubuntu.sources
+        fi
+    # An apt mirror that serves 3 to 5 minutes a package, or hangs after the
+    # InRelease files, held two mediapipe_flutter jobs until their limits
+    # (2026-10-22). Every apt call after this step retries and gives up on a
+    # silent connection.
+    - name: Make apt retry and give up on a silent connection
+      shell: bash
+      run: |
+        printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' |
+          sudo tee /etc/apt/apt.conf.d/99ci-fail-fast
+    # The runner's own mirror (azure.archive.ubuntu.com, then archive.ubuntu.com)
+    # served 70 KB/s to two jobs and held both to their limits (2026-10-22), and
+    # archive.ubuntu.com delivered no 15 MB index in 40 s to three runners that
+    # day. The others are mirrors of other operators that answered at 8 to 45
+    # MB/s, and carry the security suite too.
+    - name: Download the packages from the first mirror that delivers
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+        INSTALL: ${{ inputs.install }}
+      run: |
+        export DEBIAN_FRONTEND=noninteractive
+        sources=/etc/apt/sources.list.d/ubuntu.sources
+        # The files a mirror delivered stay in /var/cache/apt/archives, so the
+        # next mirror only fetches what is missing.
+        sudo apt-get clean
+        downloaded=false
+        for mirror in default http://us.archive.ubuntu.com/ubuntu http://mirrors.edge.kernel.org/ubuntu; do
+          if [ "$mirror" != default ]; then
+            if [ ! -f "$sources" ]; then
+              echo "No $sources to point at $mirror." >&2
+              break
+            fi
+            echo "Switching apt to $mirror."
+            # Both stanzas, the security suite too: these mirrors carry it.
+            sudo sed -i -E "s#^URIs: .*#URIs: $mirror#" "$sources"
+          fi
+          start=$SECONDS
+          if sudo timeout --kill-after=10 90 apt-get update &&
+            sudo timeout --kill-after=10 240 apt-get install -y --download-only $PACKAGES; then
+            echo "Mirror $mirror delivered the packages in $((SECONDS - start)) s."
+            downloaded=true
+            break
+          fi
+          echo "Mirror $mirror failed after $((SECONDS - start)) s." >&2
+        done
+        $downloaded || { echo 'No mirror delivered the packages.' >&2; exit 1; }
+        if [ "$INSTALL" = true ]; then
+          sudo -E apt-get install -y --no-download $PACKAGES
+        fi
