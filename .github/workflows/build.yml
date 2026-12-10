@@ -68,6 +68,10 @@ jobs:
         run: flutter pub get
         working-directory: example_web
 
+      - name: Install web harness dependencies
+        run: flutter pub get
+        working-directory: test_harness/model_loading_web
+
       - name: Analyze root package
         run: flutter analyze --fatal-infos .
 
@@ -78,6 +82,10 @@ jobs:
       - name: Analyze web example app
         run: flutter analyze --fatal-infos .
         working-directory: example_web
+
+      - name: Analyze web harness
+        run: flutter analyze --fatal-infos .
+        working-directory: test_harness/model_loading_web
 
   build-android:
     name: Build Android (${{ matrix.flutter-channel }})
