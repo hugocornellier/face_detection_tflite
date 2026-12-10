@@ -513,35 +513,42 @@ jobs:
           BASH
           chmod +x "$RUNNER_TEMP/run-android-tests.sh"
 
-      # A corrupt NDK download ("Error reading Zip content") fails the Gradle
-      # build inside the emulator step. Install the NDK first with sdkmanager,
-      # 3 tries, purging a broken download between them (flutter_litert's
+      # A corrupt NDK, emulator or system image download ("Error reading Zip
+      # content") fails the emulator step. Install them first with sdkmanager,
+      # 3 tries each, purging a broken download between them (flutter_litert's
       # scripts/android_sdk_packages.sh). The version is the Flutter SDK's
       # default (example/android/app/build.gradle.kts uses flutter.ndkVersion).
-      - name: Install the Android NDK (3 tries)
-        timeout-minutes: 20
+      - name: Install the Android NDK, emulator and system image (3 tries each)
+        timeout-minutes: 30
         shell: bash
         run: |
           set -u
           ndk=$(sed -n 's/.*val ndkVersion: String = "\(.*\)".*/\1/p' "$FLUTTER_ROOT/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt")
           test -n "$ndk"
-          package="ndk;$ndk"
           sdk=$ANDROID_HOME
           sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
           yes | "$sdkmanager" --licenses > /dev/null || true
-          dir="$sdk/ndk/$ndk"
-          try=1
-          until "$sdkmanager" --install "$package" --channel=0 > /dev/null && [ -e "$dir/package.xml" ]; do
-            if [ "$try" -ge 3 ]; then
-              echo "::error::the Android SDK package $package could not be downloaded in $try tries"
-              exit 1
-            fi
-            echo "::warning::the download of the Android SDK package $package broke off (try $try), downloading it again"
-            rm -rf "$dir" "$sdk"/.temp
-            try=$((try + 1))
-            sleep 10
+          # The emulator step downloads the emulator and the system image itself, once
+          # each, and a broken download ("Error reading Zip content") fails the job
+          # before any test runs (1 of 10 Android jobs in cat's count). Installed here,
+          # the step has nothing left to download (flutter_litert's
+          # scripts/android_sdk_packages.sh).
+          for package in "ndk;$ndk" emulator "system-images;android-34;google_apis;x86_64"; do
+            # A package a;b;c is installed in $ANDROID_HOME/a/b/c.
+            dir="$sdk/${package//;//}"
+            try=1
+            until "$sdkmanager" --install "$package" --channel=0 > /dev/null && [ -e "$dir/package.xml" ]; do
+              if [ "$try" -ge 3 ]; then
+                echo "::error::the Android SDK package $package could not be downloaded in $try tries"
+                exit 1
+              fi
+              echo "::warning::the download of the Android SDK package $package broke off (try $try), downloading it again"
+              rm -rf "$dir" "$sdk"/.temp
+              try=$((try + 1))
+              sleep 10
+            done
+            echo "Android SDK package $package is installed"
           done
-          echo "Android SDK package $package is installed"
 
       - name: Run integration tests on Android emulator (attempt 1)
         id: android1
