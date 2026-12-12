@@ -24,6 +24,9 @@
   folder on each platform, every error reason with what to do, and the
   platform notes.
 * Depends on `flutter_litert` ^4.4.0.
+* `IrisLandmark.callWithIsolate()` releases the model when the image cannot be
+  decoded or inference throws (before, the model file stayed open, and on
+  Windows it could not be deleted).
 
 ## 7.0.0
 
