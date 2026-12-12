@@ -122,7 +122,7 @@ packages:
     source: hosted
     version: "0.3.5+2"
   crypto:
-    dependency: "direct dev"
+    dependency: transitive
     description:
       name: crypto
       sha256: c8ea0233063ba03258fbcf2ca4d6dadfefe14f02fab57702265467a19f27fadf
@@ -159,7 +159,7 @@ packages:
       path: ".."
       relative: true
     source: path
-    version: "7.0.0"
+    version: "7.0.1"
   fake_async:
     dependency: transitive
     description:
@@ -277,11 +277,12 @@ packages:
   flutter_litert:
     dependency: "direct main"
     description:
-      name: flutter_litert
-      sha256: "0a47f5e2070c923550648fd92340b058b8e418e8590863e94d0686c2525a37c1"
-      url: "https://pub.dev"
-    source: hosted
-    version: "4.1.1"
+      path: "."
+      ref: "ci/4.4.0-combined"
+      resolved-ref: c24d0029b8dedd4e10cac89464e31e14f345acd9
+      url: "https://github.com/hcornellier/flutter_litert.git"
+    source: git
+    version: "4.4.0"
   flutter_plugin_android_lifecycle:
     dependency: transitive
     description:
@@ -346,7 +347,7 @@ packages:
     source: hosted
     version: "0.15.6"
   http:
-    dependency: "direct dev"
+    dependency: transitive
     description:
       name: http
       sha256: "87721a4a50b19c7f1d49001e51409bddc46303966ce89a65af4f4e6004896412"
@@ -772,7 +773,7 @@ packages:
     source: hosted
     version: "2.9.6"
   video_player_avfoundation:
-    dependency: "direct overridden"
+    dependency: transitive
     description:
       name: video_player_avfoundation
       sha256: af0e5b8a7a4876fb37e7cc8cb2a011e82bb3ecfa45844ef672e32cb14a1f259e

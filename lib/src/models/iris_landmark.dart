@@ -299,19 +299,24 @@ class IrisLandmark with _TfliteModelDisposable {
     final String modelPath = params['modelPath'] as String;
     final Uint8List eyeCropBytes = params['eyeCropBytes'] as Uint8List;
 
+    // Dispose on every path: an interpreter left open keeps the model file
+    // open, and on Windows an open file cannot be deleted.
+    IrisLandmark? iris;
+    cv.Mat? eye;
     try {
-      final IrisLandmark iris = await IrisLandmark.createFromFile(modelPath);
-      final cv.Mat eye = cv.imdecode(eyeCropBytes, cv.IMREAD_COLOR);
+      iris = await IrisLandmark.createFromFile(modelPath);
+      eye = cv.imdecode(eyeCropBytes, cv.IMREAD_COLOR);
       if (eye.isEmpty) {
         sendPort.send({'ok': false, 'err': 'decode_failed'});
         return;
       }
       final List<List<double>> res = await iris.call(eye);
-      eye.dispose();
-      iris.dispose();
       sendPort.send({'ok': true, 'points': res});
     } catch (e) {
       sendPort.send({'ok': false, 'err': e.toString()});
+    } finally {
+      eye?.dispose();
+      iris?.dispose();
     }
   }
 
