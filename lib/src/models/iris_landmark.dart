@@ -299,25 +299,28 @@ class IrisLandmark with _TfliteModelDisposable {
     final String modelPath = params['modelPath'] as String;
     final Uint8List eyeCropBytes = params['eyeCropBytes'] as Uint8List;
 
-    // Dispose on every path: an interpreter left open keeps the model file
-    // open, and on Windows an open file cannot be deleted.
+    // Dispose on every path, and before sending: the caller kills this
+    // isolate as soon as the message arrives, so nothing after the send is
+    // sure to run. An interpreter left open keeps the model file open, and
+    // on Windows an open file cannot be deleted.
     IrisLandmark? iris;
     cv.Mat? eye;
+    Map<String, Object> msg;
     try {
       iris = await IrisLandmark.createFromFile(modelPath);
       eye = cv.imdecode(eyeCropBytes, cv.IMREAD_COLOR);
       if (eye.isEmpty) {
-        sendPort.send({'ok': false, 'err': 'decode_failed'});
-        return;
+        msg = {'ok': false, 'err': 'decode_failed'};
+      } else {
+        final List<List<double>> res = await iris.call(eye);
+        msg = {'ok': true, 'points': res};
       }
-      final List<List<double>> res = await iris.call(eye);
-      sendPort.send({'ok': true, 'points': res});
     } catch (e) {
-      sendPort.send({'ok': false, 'err': e.toString()});
-    } finally {
-      eye?.dispose();
-      iris?.dispose();
+      msg = {'ok': false, 'err': e.toString()};
     }
+    eye?.dispose();
+    iris?.dispose();
+    sendPort.send(msg);
   }
 
   /// Predicts iris and eye contour landmarks from a cv.Mat eye crop.
