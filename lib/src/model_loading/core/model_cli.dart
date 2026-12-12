@@ -7,10 +7,9 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:http/http.dart' as http;
-
 import 'model_errors.dart';
 import 'model_fetch.dart';
+import 'model_http.dart';
 import 'model_manifest.dart';
 import 'model_usage_scanner.dart';
 
@@ -26,11 +25,12 @@ const int cliExitUsage = 64;
 /// Runs `dart run <package>:download_models` with [arguments].
 ///
 /// [workingDirectory] is the app's root folder (default: the current
-/// folder). Returns the exit code.
+/// folder). [fetcher] performs every HTTP GET (default:
+/// [ModelFetcher.platform], `dart:io`). Returns the exit code.
 Future<int> runModelCli(
   List<String> arguments,
   ModelManifest manifest, {
-  http.Client? httpClient,
+  ModelFetcher? fetcher,
   StringSink? out,
   StringSink? err,
   String? workingDirectory,
@@ -58,9 +58,16 @@ Future<int> runModelCli(
   }
 
   final cwd = _trimSeparators(workingDirectory ?? Directory.current.path);
-  final outDir = _resolve(cwd, options.out ?? manifest.bundledDirectory);
-  final assetDir = _assetPath(cwd, outDir);
-  if (assetDir.isEmpty) {
+  // With --out every file goes there; without it, each file goes to its
+  // default folder (a file of another package to that package's folder).
+  final outOption = options.out;
+  final outDir = outOption == null ? null : _resolve(cwd, outOption);
+  String folderOf(String name) =>
+      outDir ?? _resolve(cwd, manifest.bundledDirectoryOf(name));
+  // Output names the folder of each file only when files go to several.
+  final severalFolders =
+      outDir == null && manifest.bundledDirectories.length > 1;
+  if (outDir != null && _assetPath(cwd, outDir).isEmpty) {
     stdErr
       ..writeln(
         'Error: --out must name a folder inside the app, such as '
@@ -103,22 +110,27 @@ Future<int> runModelCli(
     models = options.models;
   }
 
-  final fetcher = ModelFetcher(httpClient: httpClient, retryDelay: retryDelay);
-  try {
-    await Directory(outDir).create(recursive: true);
-  } on FileSystemException catch (e) {
-    stdErr.writeln('Error: cannot create $outDir: ${e.message}');
-    return cliExitFailure;
+  final downloader = ModelDownloader(fetcher: fetcher, retryDelay: retryDelay);
+  final folders = <String>{for (final name in models) folderOf(name)};
+  if (outDir != null) folders.add(outDir);
+  for (final folder in folders) {
+    try {
+      await Directory(folder).create(recursive: true);
+    } on FileSystemException catch (e) {
+      stdErr.writeln('Error: cannot create $folder: ${e.message}');
+      return cliExitFailure;
+    }
   }
 
   final ready = <String>[];
   final failed = <String>[];
   for (final name in models) {
     final entry = manifest.require(name);
-    final target = File('$outDir${Platform.pathSeparator}$name');
+    final target = File('${folderOf(name)}${Platform.pathSeparator}$name');
     if (!options.force && await target.exists()) {
       final present = await target.readAsBytes();
       if (sha256Hex(present) == entry.sha256.toLowerCase()) {
+        // Another package's command may have put it there: same bytes.
         stdOut.writeln('$name: already present, SHA-256 verified, skipped.');
         ready.add(name);
         continue;
@@ -135,10 +147,13 @@ Future<int> runModelCli(
       '${sources.isEmpty ? '(no host carries it)' : sources.first.uri}',
     );
     try {
-      final bytes = await fetcher.fetch(entry, sources);
+      final bytes = await downloader.fetch(entry, sources);
       await _writeAtomically(target, bytes);
+      final where = severalFolders
+          ? ' to ${_assetPath(cwd, folderOf(name))}/'
+          : '';
       stdOut.writeln(
-        '$name: ${_size(bytes.length)} written, SHA-256 verified.',
+        '$name: ${_size(bytes.length)} written$where, SHA-256 verified.',
       );
       ready.add(name);
     } on ModelFetchFailure catch (e) {
@@ -154,27 +169,38 @@ Future<int> runModelCli(
   }
 
   if (options.auto) {
-    _noteUnused(manifest, outDir, models, stdOut);
+    _noteUnused(manifest, cwd, outDir, models, stdOut);
   }
 
   if (ready.isNotEmpty) {
     stdOut.writeln();
-    if (!_isInside(cwd, outDir)) {
+    // Every folder a ready file is in, in the order of first use.
+    final used = <String>{for (final name in ready) folderOf(name)}.toList();
+    if (outDir != null && !_isInside(cwd, outDir)) {
       stdOut.writeln(
         'Note: $outDir is outside the current folder; Flutter asset paths '
         'are relative to the app\'s root folder, so run this command there.',
       );
     } else if (options.pubspec) {
-      _ensurePubspecAsset(cwd, assetDir, stdOut, stdErr);
+      for (final folder in used) {
+        _ensurePubspecAsset(cwd, _assetPath(cwd, folder), stdOut, stdErr);
+      }
     } else {
       stdOut
-        ..writeln('Make sure pubspec.yaml lists the folder:')
+        ..writeln(
+          used.length == 1
+              ? 'Make sure pubspec.yaml lists the folder:'
+              : 'Make sure pubspec.yaml lists the folders:',
+        )
         ..writeln()
         ..writeln('flutter:')
-        ..writeln('  assets:')
-        ..writeln('    - $assetDir/');
+        ..writeln('  assets:');
+      for (final folder in used) {
+        stdOut.writeln('    - ${_assetPath(cwd, folder)}/');
+      }
     }
-    if (assetDir != manifest.bundledDirectory) {
+    final assetDir = outDir == null ? null : _assetPath(cwd, outDir);
+    if (assetDir != null && assetDir != manifest.bundledDirectory) {
       stdOut
         ..writeln()
         ..writeln(
@@ -211,25 +237,63 @@ Future<ModelUsageScan?> _scanApp(ModelManifest manifest, String cwd) async {
   return scanModelUsage(manifest, sources);
 }
 
+/// Names the files in the package's own folder (or the --out folder) that
+/// the app does not need, so it can delete them.
+///
+/// Only that one folder is looked at, never another package's folder: an
+/// app that also uses that package may need its files there. In an --out
+/// folder, which another package's command may share, only the package's
+/// own files are named.
 void _noteUnused(
   ModelManifest manifest,
-  String outDir,
+  String cwd,
+  String? outDir,
   List<String> models,
   StringSink out,
 ) {
-  final extra = [
-    for (final file in manifest.files)
-      if (!models.contains(file.name) &&
-          File('$outDir${Platform.pathSeparator}${file.name}').existsSync())
-        file.name,
-  ];
-  if (extra.isEmpty) return;
-  out
-    ..writeln()
-    ..writeln(
-      'Also in $outDir but not needed by your code (delete them to make the '
-      'app smaller): ${extra.join(', ')}',
-    );
+  final folder = outDir ?? _resolve(cwd, manifest.bundledDirectory);
+  bool present(String name) =>
+      File('$folder${Platform.pathSeparator}$name').existsSync();
+  final extra = <String>[];
+  final moved = <String>[];
+  for (final file in manifest.files) {
+    final own = file.package == manifest.package;
+    if (outDir != null && !own) continue;
+    if (!present(file.name)) continue;
+    if (!models.contains(file.name)) {
+      extra.add(file.name);
+    } else if (outDir == null &&
+        manifest.bundledDirectoryOf(file.name) != manifest.bundledDirectory &&
+        File(
+          '${_resolve(cwd, manifest.bundledDirectoryOf(file.name))}'
+          '${Platform.pathSeparator}${file.name}',
+        ).existsSync()) {
+      // Needed, and also in its owner's folder, which the app loads it
+      // from: this copy is a second one.
+      moved.add(file.name);
+    }
+  }
+  if (extra.isNotEmpty) {
+    out
+      ..writeln()
+      ..writeln(
+        'Also in $folder but not needed by your code (delete them to make '
+        'the app smaller): ${extra.join(', ')}',
+      );
+  }
+  if (moved.isNotEmpty) {
+    final copies = [
+      for (final name in moved)
+        '$name (bundled from ${manifest.bundledDirectoryOf(name)}/)',
+    ];
+    out
+      ..writeln()
+      ..writeln(
+        'Also in $folder, second copies of files your code loads from '
+        'their owner\'s folder (delete them to make the app smaller): '
+        '${copies.join(', ')}',
+      );
+  }
 }
 
 /// Adds `- <assetDir>/` under `flutter: assets:` in the app's pubspec.yaml
@@ -385,6 +449,12 @@ void _list(ModelManifest manifest, StringSink out) {
         ? ''
         : ', from ${file.package}';
     out.writeln('${''.padRight(width)}  sha256 ${file.sha256} ($hosts$owner)');
+    if (manifest.bundledDirectories.length > 1) {
+      out.writeln(
+        '${''.padRight(width)}  bundled in '
+        '${manifest.bundledDirectoryOf(file.name)}/',
+      );
+    }
   }
   out
     ..writeln()
@@ -423,7 +493,7 @@ Options:
   --models <files>  Comma-separated model files to bundle.
   --all             Bundle every model file.
   --list            List every model file with its size, SHA-256 and use.
-  --out <dir>       Destination folder (default: ${manifest.bundledDirectory}).
+  --out <dir>       ${_outHelp(manifest)}
   --host <url>      Download from this host (repeatable, tried in order;
                     replaces the defaults: ${hosts.join(' , ')}).
   --force           Download again even if a verified copy is present.
@@ -434,6 +504,30 @@ Files already present with the right SHA-256 are skipped and every download
 is checked against its SHA-256. Each host gets 3 attempts (1 s, 2 s waits);
 a 403 or 404 moves to the next host at once. Exit code: 0 on success, 1 when
 a file failed or --auto found no use, 64 for invalid arguments.''';
+}
+
+String _outHelp(ModelManifest manifest) {
+  final folders = manifest.bundledDirectories;
+  if (folders.length == 1) {
+    return 'Destination folder (default: ${manifest.bundledDirectory}).';
+  }
+  const pad = '                    ';
+  final help = StringBuffer(
+    'Put every file in this one folder. Default: each file\n'
+    '${pad}in its own folder:',
+  );
+  for (final folder in folders) {
+    final owners = <String>{
+      for (final file in manifest.files)
+        if (manifest.bundledDirectoryOf(file.name) == folder) file.package,
+    };
+    help.write('\n$pad  $folder/ (${owners.join(', ')} files)');
+  }
+  help.write(
+    '\n${pad}Another package\'s folder is shared with that package, so\n'
+    '${pad}an app that uses both bundles each file once.',
+  );
+  return help.toString();
 }
 
 String _trimSeparators(String path) {

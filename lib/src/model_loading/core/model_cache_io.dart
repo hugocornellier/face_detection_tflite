@@ -2,12 +2,14 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:path_provider/path_provider.dart';
+import 'model_app_folder.dart';
 
 /// File-system model cache for Android, iOS, macOS, Linux and Windows.
 ///
 /// Files live in [directory] when given, otherwise in
-/// `<application support directory>/<packageName>/<releaseTag>/`.
+/// `<app folder>/<packageName>/<releaseTag>/`, where the app folder is the
+/// one [resolveModelAppFolder] finds (on Android and iOS, the folder
+/// `path_provider`'s `getApplicationSupportDirectory()` returns).
 class ModelCache {
   /// Creates a cache. Nothing touches the disk until the first operation.
   ModelCache({
@@ -66,18 +68,45 @@ class ModelCache {
     }
   }
 
-  /// Removes every file (including leftover `.part` files) from the cache
-  /// directory. Subdirectories are left alone.
-  Future<void> clear() async {
+  /// Removes the files named [fileNames] and the `.part` files a write of
+  /// one of them left behind (`<name>.<pid>.<suffix>.part`, after a crash).
+  ///
+  /// Nothing else in the folder is touched: it may be the app's own folder
+  /// (passed as `cacheDirectory:`) or hold another package's files.
+  Future<void> clear(Iterable<String> fileNames) async {
+    final names = fileNames.toSet();
+    if (names.isEmpty) return;
     final directory = await _resolveDirectory();
+    final separator = Platform.pathSeparator;
     try {
       await for (final entity in directory.list(followLinks: false)) {
-        if (entity is File) await entity.delete();
+        if (entity is! File) continue;
+        final path = entity.path;
+        final name = path.substring(path.lastIndexOf(separator) + 1);
+        if (names.contains(name) || _isPartOf(name, names)) {
+          try {
+            await entity.delete();
+          } on PathNotFoundException {
+            // Removed by another process meanwhile.
+          }
+        }
       }
     } on PathNotFoundException {
       // Nothing cached yet.
     }
   }
+
+  /// The shape of the `.part` files [write] creates: `.<pid>.<hex>.part`.
+  static final RegExp _partSuffix = RegExp(r'\.[0-9]+\.[0-9a-f]+\.part$');
+
+  /// Whether [name] is a `.part` file [write] made for one of [names].
+  static bool _isPartOf(String name, Set<String> names) {
+    final match = _partSuffix.firstMatch(name);
+    return match != null && names.contains(name.substring(0, match.start));
+  }
+
+  /// The folder the files are stored in.
+  Future<String> directoryPath() async => (await _resolveDirectory()).path;
 
   Future<File> _file(String fileName) async => File(
     '${(await _resolveDirectory()).path}${Platform.pathSeparator}$fileName',
@@ -88,10 +117,30 @@ class ModelCache {
   Future<Directory> _createDirectory() async {
     final custom = _customDirectory;
     if (custom != null) return Directory(custom);
-    final support = await getApplicationSupportDirectory();
+    final folder = appFolder();
+    final note = folder.note;
+    if (note != null && _reported.add(note)) {
+      // A fallback folder: say so once, in the app's log.
+      // ignore: avoid_print
+      print('Model cache: ${folder.path} is used because $note.');
+    }
     final separator = Platform.pathSeparator;
     return Directory(
-      '${support.path}$separator$packageName$separator$releaseTag',
+      '${folder.path}$separator$packageName$separator$releaseTag',
     );
   }
+
+  static final Set<String> _reported = {};
+
+  /// The app folder of this device (see [resolveModelAppFolder]).
+  static ModelAppFolder appFolder() => resolveModelAppFolder(
+    operatingSystem: Platform.operatingSystem,
+    environment: Platform.environment,
+    systemTemp: Directory.systemTemp.path,
+    executable: Platform.resolvedExecutable,
+    readText: (path) {
+      final file = File(path);
+      return file.existsSync() ? file.readAsStringSync() : null;
+    },
+  );
 }

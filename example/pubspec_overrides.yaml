@@ -1,0 +1,7 @@
+# CI only, until flutter_litert 4.4.0 is on pub.dev: the pending 4.4.0
+# (LiteRT 2.4.1 runtimes). Delete this file before publishing.
+dependency_overrides:
+  flutter_litert:
+    git:
+      url: https://github.com/hcornellier/flutter_litert.git
+      ref: ci/4.4.0-combined

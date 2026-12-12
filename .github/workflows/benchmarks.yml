@@ -48,7 +48,14 @@ jobs:
         shell: bash
         timeout-minutes: 30
         run: |
-          dart run face_detection_tflite:download_models
+          # A cold dartcv4 build hook downloads the OpenCV source from GitHub
+          # with no retry (a 504 failed an iOS job in cat's count), so try 3 times.
+          for try in 1 2 3; do
+            dart run face_detection_tflite:download_models && break
+            if [ "$try" -eq 3 ]; then echo "::error::download_models failed 3 times"; exit 1; fi
+            echo "::warning::download_models attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
           test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
 
       # Same constraint as integration.yml: the macOS test runner needs one

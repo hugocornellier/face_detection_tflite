@@ -86,7 +86,14 @@ jobs:
         shell: bash
         timeout-minutes: 30
         run: |
-          dart run face_detection_tflite:download_models
+          # A cold dartcv4 build hook downloads the OpenCV source from GitHub
+          # with no retry (a 504 failed an iOS job in cat's count), so try 3 times.
+          for try in 1 2 3; do
+            dart run face_detection_tflite:download_models && break
+            if [ "$try" -eq 3 ]; then echo "::error::download_models failed 3 times"; exit 1; fi
+            echo "::warning::download_models attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
           test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 11
 
       # Real end-to-end detection in a WebDriver-controlled Chrome, covering
@@ -125,7 +132,14 @@ jobs:
         shell: bash
         timeout-minutes: 30
         run: |
-          dart run face_detection_tflite:download_models --models intel0095_float32.tflite
+          # A cold dartcv4 build hook downloads the OpenCV source from GitHub
+          # with no retry (a 504 failed an iOS job in cat's count), so try 3 times.
+          for try in 1 2 3; do
+            dart run face_detection_tflite:download_models --models intel0095_float32.tflite && break
+            if [ "$try" -eq 3 ]; then echo "::error::download_models failed 3 times"; exit 1; fi
+            echo "::warning::download_models attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
           test "$(ls assets/face_detection_tflite/models/*.tflite)" = "assets/face_detection_tflite/models/intel0095_float32.tflite"
 
       - name: Run web model-loading integration test (chromedriver)
@@ -173,7 +187,14 @@ jobs:
         shell: bash
         timeout-minutes: 30
         run: |
-          dart run face_detection_tflite:download_models
+          # A cold dartcv4 build hook downloads the OpenCV source from GitHub
+          # with no retry (a 504 failed an iOS job in cat's count), so try 3 times.
+          for try in 1 2 3; do
+            dart run face_detection_tflite:download_models && break
+            if [ "$try" -eq 3 ]; then echo "::error::download_models failed 3 times"; exit 1; fi
+            echo "::warning::download_models attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
           test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
 
       # Due to a Flutter macOS test runner bug, tests must be run one file
@@ -310,7 +331,14 @@ jobs:
         shell: bash
         timeout-minutes: 30
         run: |
-          dart run face_detection_tflite:download_models
+          # A cold dartcv4 build hook downloads the OpenCV source from GitHub
+          # with no retry (a 504 failed an iOS job in cat's count), so try 3 times.
+          for try in 1 2 3; do
+            dart run face_detection_tflite:download_models && break
+            if [ "$try" -eq 3 ]; then echo "::error::download_models failed 3 times"; exit 1; fi
+            echo "::warning::download_models attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
           test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
 
       - name: Boot iOS simulator
@@ -331,6 +359,14 @@ jobs:
         working-directory: example
         run: |
           set +e
+          # `flutter test` finds the app's VM service only through a line read
+          # from a simulator log stream it starts together with the launch, and
+          # waits for it with no timeout. If the stream connects after the app
+          # printed the line, the run stalls silently ("0 tests passed" after
+          # the attempt timeout). This xcrun stand-in holds the launch until the
+          # stream is connected (flutter_litert's scripts/ios_simulator_launch).
+          launch_gate="$GITHUB_WORKSPACE/.github/scripts/ios_simulator_launch"
+          export IOS_LAUNCH_GATE_LOG="$RUNNER_TEMP/ios-launch-gate.log"
           for test_file in face_detection_integration_test.dart model_loading_integration_test.dart; do
           attempt_timeout=2400
           max=5
@@ -340,7 +376,8 @@ jobs:
             log="$RUNNER_TEMP/ios-$test_file-attempt-$attempt.log"
             rm -f "$log"
             echo "::group::iOS $test_file (attempt $attempt/$max)"
-            flutter test "integration_test/$test_file" \
+            rm -f "$IOS_LAUNCH_GATE_LOG"
+            PATH="$launch_gate:$PATH" flutter test "integration_test/$test_file" \
               -d "$SIMULATOR_UDID" --timeout 600s > "$log" 2>&1 &
             pid=$!
             verdict=""
@@ -354,6 +391,7 @@ jobs:
             done
             kill -TERM "$pid" 2>/dev/null; sleep 30; kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
             cat "$log"
+            cat "$IOS_LAUNCH_GATE_LOG" 2>/dev/null
             echo "::endgroup::"
             # Authoritative: flutter prints its success summary only when the whole
             # suite passed, so a clean pass in the log wins over any timeout/exit verdict.
@@ -430,7 +468,14 @@ jobs:
         shell: bash
         timeout-minutes: 30
         run: |
-          dart run face_detection_tflite:download_models
+          # A cold dartcv4 build hook downloads the OpenCV source from GitHub
+          # with no retry (a 504 failed an iOS job in cat's count), so try 3 times.
+          for try in 1 2 3; do
+            dart run face_detection_tflite:download_models && break
+            if [ "$try" -eq 3 ]; then echo "::error::download_models failed 3 times"; exit 1; fi
+            echo "::warning::download_models attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
           test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
 
       - name: Enable KVM
@@ -668,7 +713,14 @@ jobs:
         shell: bash
         timeout-minutes: 30
         run: |
-          dart run face_detection_tflite:download_models
+          # A cold dartcv4 build hook downloads the OpenCV source from GitHub
+          # with no retry (a 504 failed an iOS job in cat's count), so try 3 times.
+          for try in 1 2 3; do
+            dart run face_detection_tflite:download_models && break
+            if [ "$try" -eq 3 ]; then echo "::error::download_models failed 3 times"; exit 1; fi
+            echo "::warning::download_models attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
           test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
 
       - name: Start Xvfb
@@ -798,7 +850,14 @@ jobs:
         shell: bash
         timeout-minutes: 30
         run: |
-          dart run face_detection_tflite:download_models
+          # A cold dartcv4 build hook downloads the OpenCV source from GitHub
+          # with no retry (a 504 failed an iOS job in cat's count), so try 3 times.
+          for try in 1 2 3; do
+            dart run face_detection_tflite:download_models && break
+            if [ "$try" -eq 3 ]; then echo "::error::download_models failed 3 times"; exit 1; fi
+            echo "::warning::download_models attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
           test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
 
       # Windows has the same "Error waiting for a debug connection" bug as

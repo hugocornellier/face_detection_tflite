@@ -5,6 +5,7 @@ library;
 
 export 'core/model_errors.dart'
     show ModelAttempt, ModelErrorReason, ModelException;
+export 'core/model_http.dart' show ModelFetchResponse, ModelFetcher;
 export 'core/model_manifest.dart' show ModelFile, ModelHost;
 export 'core/model_progress.dart'
     show ModelDownloadProgress, ModelDownloadProgressCallback;
