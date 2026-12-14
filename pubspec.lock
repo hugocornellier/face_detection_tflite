@@ -113,11 +113,10 @@ packages:
   flutter_litert:
     dependency: "direct main"
     description:
-      path: "."
-      ref: "ci/4.4.0-combined"
-      resolved-ref: c24d0029b8dedd4e10cac89464e31e14f345acd9
-      url: "https://github.com/hcornellier/flutter_litert.git"
-    source: git
+      name: flutter_litert
+      sha256: "2993089685f513bb18d35ff59fc4f522cf8e43c75b5f15f34455b436ede47df7"
+      url: "https://pub.dev"
+    source: hosted
     version: "4.4.0"
   flutter_test:
     dependency: "direct dev"
