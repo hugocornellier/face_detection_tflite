@@ -95,7 +95,7 @@ class ModelException implements Exception {
   /// Why the file could not be loaded.
   final ModelErrorReason reason;
 
-  /// The model file name, such as `face_landmark.tflite`.
+  /// The model file name, such as `detector.tflite`.
   final String file;
 
   /// Every attempt, in order: the bundle check (when the mode has one), the

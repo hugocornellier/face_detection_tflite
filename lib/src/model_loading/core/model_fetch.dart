@@ -1,20 +1,22 @@
 /// Downloading one model file from an ordered list of hosts, with retries,
 /// timeouts, progress and SHA-256 verification.
 ///
-/// Pure Dart (no Flutter, no `dart:io`), so the runtime loader (native and
-/// web) and the build-time `download_models` command share it.
+/// Pure Dart (no Flutter), so the runtime loader (native and web) and the
+/// build-time `download_models` command share it. The HTTP GET itself is a
+/// [ModelFetcher] (the platform's built-in one by default).
 library;
 
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
-import 'package:http/http.dart' as http;
-
 import 'model_errors.dart';
+import 'model_http.dart';
 import 'model_manifest.dart';
+import 'model_sha256.dart';
 
-/// Thrown by [ModelFetcher.fetch] when every source failed.
+export 'model_sha256.dart' show sha256Hex;
+
+/// Thrown by [ModelDownloader.fetch] when every source failed.
 class ModelFetchFailure implements Exception {
   /// Creates a failure.
   const ModelFetchFailure(this.attempts);
@@ -30,22 +32,22 @@ class ModelFetchFailure implements Exception {
 }
 
 /// Downloads single files over HTTP from ordered sources.
-class ModelFetcher {
-  /// Creates a fetcher.
+class ModelDownloader {
+  /// Creates a downloader.
   ///
   /// Each source gets up to [attemptsPerHost] attempts. Failures that may go
   /// away (network errors, timeouts, HTTP 408, 429 and 5xx, a wrong SHA-256)
   /// are retried after [retryDelay], then twice as long, and so on (1 s, 2 s,
   /// 4 s by default). Any other HTTP status (403, 404, ...) moves to the next
   /// source at once. [timeout] is the longest silence allowed while
-  /// connecting or between two chunks. An injected [httpClient] is never
-  /// closed; without one, each fetch creates and closes its own client.
-  ModelFetcher({
-    http.Client? httpClient,
+  /// connecting or between two chunks. Every GET goes through [fetcher]
+  /// (default: [ModelFetcher.platform] with [timeout]).
+  ModelDownloader({
+    ModelFetcher? fetcher,
     this.attemptsPerHost = 3,
     this.timeout = const Duration(seconds: 30),
     this.retryDelay = const Duration(seconds: 1),
-  }) : _httpClient = httpClient {
+  }) : _fetcher = fetcher {
     if (attemptsPerHost < 1) {
       throw ArgumentError.value(
         attemptsPerHost,
@@ -68,7 +70,7 @@ class ModelFetcher {
   /// retry.
   final Duration retryDelay;
 
-  final http.Client? _httpClient;
+  final ModelFetcher? _fetcher;
 
   /// Downloads [file] from [sources] in order and returns its verified
   /// bytes.
@@ -92,41 +94,38 @@ class ModelFetcher {
       ]);
     }
     final expected = file.sha256.toLowerCase();
-    final client = _httpClient ?? http.Client();
-    try {
-      for (final source in sources) {
-        for (var attempt = 1; attempt <= attemptsPerHost; attempt++) {
-          if (attempt > 1) {
-            await Future<void>.delayed(retryDelay * (1 << (attempt - 2)));
-          }
-          try {
-            final bytes = await _attempt(client, source, onBytes);
-            final actual = sha256Hex(bytes);
-            if (actual == expected) return bytes;
-            attempts.add(
-              ModelAttempt(
-                host: source.label,
-                uri: source.uri,
-                reason: ModelErrorReason.checksumMismatch,
-                detail:
-                    'SHA-256 mismatch: expected $expected, got $actual '
-                    '(${bytes.length} bytes, expected ${file.sizeBytes}).',
-              ),
-            );
-          } on _Failed catch (failed) {
-            attempts.add(failed.attempt);
-            if (!failed.retryable) break;
-          }
+    final fetcher = _fetcher ?? ModelFetcher.platform(timeout: timeout);
+    for (final source in sources) {
+      for (var attempt = 1; attempt <= attemptsPerHost; attempt++) {
+        if (attempt > 1) {
+          await Future<void>.delayed(retryDelay * (1 << (attempt - 2)));
+        }
+        try {
+          final (bytes, actual) = await _attempt(fetcher, source, onBytes);
+          if (actual == expected) return bytes;
+          attempts.add(
+            ModelAttempt(
+              host: source.label,
+              uri: source.uri,
+              reason: ModelErrorReason.checksumMismatch,
+              detail:
+                  'SHA-256 mismatch: expected $expected, got $actual '
+                  '(${bytes.length} bytes, expected ${file.sizeBytes}).',
+            ),
+          );
+        } on _Failed catch (failed) {
+          attempts.add(failed.attempt);
+          if (!failed.retryable) break;
         }
       }
-    } finally {
-      if (_httpClient == null) client.close();
     }
     throw ModelFetchFailure(List.unmodifiable(attempts));
   }
 
-  Future<Uint8List> _attempt(
-    http.Client client,
+  /// One GET of [source]: the body and its SHA-256, hashed while it
+  /// streams in.
+  Future<(Uint8List, String)> _attempt(
+    ModelFetcher fetcher,
     ModelSource source,
     void Function(int received)? onBytes,
   ) async {
@@ -143,9 +142,9 @@ class ModelFetcher {
       statusCode: status,
     );
 
-    final http.StreamedResponse response;
+    final ModelFetchResponse response;
     try {
-      response = await client.send(http.Request('GET', uri)).timeout(timeout);
+      response = await fetcher.get(uri).timeout(timeout);
     } on TimeoutException {
       throw _Failed(
         failure(
@@ -159,7 +158,7 @@ class ModelFetcher {
 
     final status = response.statusCode;
     if (status != 200) {
-      unawaited(response.stream.listen(null).cancel().catchError((_) {}));
+      unawaited(response.body.listen(null).cancel().catchError((_) {}));
       final retryable = status == 408 || status == 429 || status >= 500;
       throw _Failed(
         failure(
@@ -174,9 +173,11 @@ class ModelFetcher {
     }
 
     final builder = BytesBuilder(copy: false);
+    final hash = ModelSha256();
     try {
-      await for (final chunk in response.stream.timeout(timeout)) {
+      await for (final chunk in response.body.timeout(timeout)) {
         builder.add(chunk);
+        hash.add(chunk);
         onBytes?.call(builder.length);
       }
     } on TimeoutException {
@@ -194,16 +195,13 @@ class ModelFetcher {
         ),
       );
     }
-    return builder.takeBytes();
+    return (builder.takeBytes(), hash.closeHex());
   }
 
   static String _seconds(Duration d) => d.inMilliseconds % 1000 == 0
       ? '${d.inSeconds} s'
       : '${d.inMilliseconds} ms';
 }
-
-/// Lowercase hex SHA-256 of [bytes].
-String sha256Hex(List<int> bytes) => sha256.convert(bytes).toString();
 
 class _Failed implements Exception {
   const _Failed(this.attempt, {this.retryable = true});

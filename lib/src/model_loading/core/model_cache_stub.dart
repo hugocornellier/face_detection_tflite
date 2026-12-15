@@ -22,8 +22,11 @@ class ModelCache {
   /// Removes [fileName] from the cache, if present.
   Future<void> delete(String fileName) => _unsupported();
 
-  /// Removes every file from the cache.
-  Future<void> clear() => _unsupported();
+  /// The folder the files are stored in.
+  Future<String?> directoryPath() => _unsupported();
+
+  /// Removes the files named [fileNames]; every other file stays.
+  Future<void> clear(Iterable<String> fileNames) => _unsupported();
 }
 
 Never _unsupported() =>

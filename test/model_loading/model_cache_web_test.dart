@@ -6,8 +6,6 @@ import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:face_detection_tflite/src/model_loading/core/model_cache_web.dart';
 import 'package:face_detection_tflite/src/model_loading/core/model_loading_core.dart';
 import 'package:web/web.dart' as web;
@@ -67,11 +65,16 @@ void main() {
     savedDescriptor = null;
   }
 
-  setUp(() => newCache().clear());
+  Future<void> clearAll() async {
+    await newCache().clear(['a.tflite', 'b.tflite']);
+    await web.window.caches.delete(cacheName).toDart;
+  }
+
+  setUp(clearAll);
 
   tearDown(() async {
     restoreCacheStorage();
-    await newCache().clear();
+    await clearAll();
   });
 
   test('Cache Storage: miss, write, hit, delete', () async {
@@ -84,9 +87,15 @@ void main() {
     expect(await cache.read('a.tflite'), isNull);
   });
 
-  test('Cache Storage: clear deletes the named cache', () async {
+  test('Cache Storage: clear removes only the named entries', () async {
     await newCache().write('a.tflite', bytes);
-    await newCache().clear();
+    await newCache().write('b.tflite', bytes);
+    await newCache().clear(['a.tflite']);
+    expect(await newCache().read('a.tflite'), isNull);
+    expect(await newCache().read('b.tflite'), bytes);
+    expect((await web.window.caches.has(cacheName).toDart).toDart, isTrue);
+    // The cache itself goes once it is empty.
+    await newCache().clear(['b.tflite']);
     expect((await web.window.caches.has(cacheName).toDart).toDart, isFalse);
   });
 
@@ -100,8 +109,12 @@ void main() {
     await cache.delete('a.tflite');
     expect(await cache.read('a.tflite'), isNull);
     await cache.write('a.tflite', bytes);
-    await cache.clear();
+    await cache.write('b.tflite', bytes);
+    await cache.clear(['a.tflite']);
     expect(await cache.read('a.tflite'), isNull);
+    expect(await newCache().read('b.tflite'), bytes);
+    await cache.clear(['b.tflite']);
+    expect(await cache.read('b.tflite'), isNull);
     restoreCacheStorage();
     expect(await inCacheStorage(), isFalse);
   });
@@ -111,14 +124,14 @@ void main() {
     ModelProvider.debugRetryDelay = const Duration(milliseconds: 1);
     var requests = 0;
     final online = TestModels.download(
-      httpClient: MockClient((r) async {
+      fetcher: FakeFetcher((r) async {
         requests++;
-        return http.Response.bytes(testFiles['a.tflite']!, 200);
+        return fakeResponse(testFiles['a.tflite']!, 200);
       }),
     );
     expect(await online.load('a.tflite'), testFiles['a.tflite']);
     final offline = TestModels.download(
-      httpClient: MockClient((r) async => fail('Unexpected request')),
+      fetcher: FakeFetcher((r) async => fail('Unexpected request')),
     );
     expect(await offline.isAvailable('a.tflite'), isTrue);
     expect(await offline.load('a.tflite'), testFiles['a.tflite']);

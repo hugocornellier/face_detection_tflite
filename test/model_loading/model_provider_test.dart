@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:face_detection_tflite/src/model_loading/core/model_cache.dart';
 import 'package:face_detection_tflite/src/model_loading/core/model_loading_core.dart';
 
@@ -23,48 +21,55 @@ void main() {
     ModelProvider.debugRetryDelay = const Duration(milliseconds: 1);
   });
 
+  /// Empties the caches of both test packages (clearCache of one never
+  /// touches the other's files).
+  Future<void> clearBoth() async {
+    await TestModels.download(cacheDirectory: cacheDirectory).clearCache();
+    await OtherModels.download(cacheDirectory: cacheDirectory).clearCache();
+  }
+
   setUp(() async {
     requests = [];
     cacheDirectory = await createTestCacheDirectory();
-    await TestModels.download(cacheDirectory: cacheDirectory).clearCache();
+    await clearBoth();
   });
 
   tearDown(() async {
-    await TestModels.download(cacheDirectory: cacheDirectory).clearCache();
+    await clearBoth();
     await deleteTestCacheDirectory(cacheDirectory);
   });
 
   /// Serves every test file from any host, unless [status] or [body] says
   /// otherwise for a URL prefix.
-  http.Client serving({
+  ModelFetcher serving({
     Map<String, int> status = const {},
     Map<String, Uint8List> body = const {},
-  }) => MockClient((r) async {
-    requests.add(r.url);
-    final url = r.url.toString();
+  }) => FakeFetcher((r) async {
+    requests.add(r);
+    final url = r.toString();
     for (final MapEntry(key: prefix, value: code) in status.entries) {
-      if (url.startsWith(prefix)) return http.Response('error $code', code);
+      if (url.startsWith(prefix)) return fakeResponse(const [], code);
     }
     for (final MapEntry(key: prefix, value: bytes) in body.entries) {
-      if (url.startsWith(prefix)) return http.Response.bytes(bytes, 200);
+      if (url.startsWith(prefix)) return fakeResponse(bytes, 200);
     }
-    final bytes = testFiles[r.url.pathSegments.last];
+    final bytes = testFiles[r.pathSegments.last];
     return bytes == null
-        ? http.Response('missing', 404)
-        : http.Response.bytes(bytes, 200);
+        ? fakeResponse(const [], 404)
+        : fakeResponse(bytes, 200);
   });
 
-  /// A client that fails the test if it is used.
-  http.Client noNetwork() =>
-      MockClient((r) async => fail('Unexpected request to ${r.url}'));
+  /// A fetcher that fails the test if it is used.
+  ModelFetcher noNetwork() =>
+      FakeFetcher((r) async => fail('Unexpected request to $r'));
 
   TestModels download({
-    http.Client? client,
+    ModelFetcher? fetcher,
     List<String>? hosts,
     Set<String>? allowedModels,
     Duration timeout = const Duration(seconds: 30),
   }) => TestModels.download(
-    httpClient: client ?? serving(),
+    fetcher: fetcher ?? serving(),
     hosts: hosts,
     allowedModels: allowedModels,
     cacheDirectory: cacheDirectory,
@@ -155,12 +160,226 @@ void main() {
     });
   });
 
+  group('files of another package', () {
+    final ownerCopy = testFiles['other.tflite']!;
+    // Different bytes, to tell which folder a load used (bundled files are
+    // not checked against the SHA-256).
+    final fallbackCopy = Uint8List.fromList([9, 9, 9]);
+
+    test('come from the owner folder by default', () async {
+      final models = TestModels.bundled(
+        bundle: MapAssetBundle({
+          'assets/pkg_other/models/other.tflite': ownerCopy,
+          'assets/pkg_a/models/other.tflite': fallbackCopy,
+        }),
+      );
+      expect(
+        testManifest.bundledDirectoryOf('other.tflite'),
+        'assets/pkg_other/models',
+      );
+      expect(
+        testManifest.bundledDirectoryOf('a.tflite'),
+        'assets/pkg_a/models',
+      );
+      expect(testManifest.bundledDirectories, [
+        'assets/pkg_a/models',
+        'assets/pkg_other/models',
+      ]);
+      expect(await models.isAvailable('other.tflite'), isTrue);
+      expect(await models.load('other.tflite'), ownerCopy);
+    });
+
+    test('fall back to the package folder', () async {
+      for (final withManifest in [true, false]) {
+        final models = TestModels.bundled(
+          bundle: MapAssetBundle({
+            'assets/pkg_a/models/other.tflite': fallbackCopy,
+          }, withManifest: withManifest),
+        );
+        expect(await models.isAvailable('other.tflite'), isTrue);
+        expect(await models.missing(['other.tflite']), isEmpty);
+        expect(await models.load('other.tflite'), fallbackCopy);
+      }
+    });
+
+    test('an explicit directory is the only folder for every file', () async {
+      final models = TestModels.bundled(
+        directory: 'assets/ml',
+        bundle: MapAssetBundle({
+          'assets/ml/other.tflite': fallbackCopy,
+          'assets/pkg_other/models/a.tflite': testFiles['a.tflite']!,
+          'assets/pkg_a/models/a.tflite': testFiles['a.tflite']!,
+        }),
+      );
+      expect(await models.load('other.tflite'), fallbackCopy);
+      expect(await models.isAvailable('a.tflite'), isFalse);
+      try {
+        await models.load('a.tflite');
+        fail('expected notBundled');
+      } on TestModelException catch (e) {
+        expect(e.reason, ModelErrorReason.notBundled);
+        expect(
+          e.attempts.single.detail,
+          'assets/ml/a.tflite is not in the '
+          'app bundle.',
+        );
+        expect(e.message, contains('--out assets/ml`'));
+        expect(e.message, contains('    - assets/ml/\n'));
+      }
+      final empty = TestModels.bundled(
+        directory: 'assets/ml',
+        bundle: MapAssetBundle({
+          'assets/pkg_other/models/other.tflite': ownerCopy,
+        }),
+      );
+      await expectLater(
+        empty.load('other.tflite'),
+        failsWith(
+          ModelErrorReason.notBundled,
+          message:
+              'other.tflite: no bundled copy (assets/ml/other.tflite is '
+              'not an asset of this app).',
+        ),
+      );
+    });
+
+    test('a missing one is notBundled, naming the owner folder', () async {
+      final models = TestModels.bundled(bundle: MapAssetBundle({}));
+      try {
+        await models.load('other.tflite');
+        fail('expected notBundled');
+      } on TestModelException catch (e) {
+        expect(e.reason, ModelErrorReason.notBundled);
+        expect(e.file, 'other.tflite');
+        expect(
+          e.message,
+          startsWith(
+            'other.tflite: no bundled copy (neither '
+            'assets/pkg_other/models/other.tflite nor '
+            'assets/pkg_a/models/other.tflite is an asset of this app).\n',
+          ),
+        );
+        // The command writes it to the owner folder: no --out.
+        expect(
+          e.message,
+          contains('`dart run pkg_a:download_models --models other.tflite`'),
+        );
+        expect(e.message, contains('    - assets/pkg_other/models/\n'));
+        expect(e.message, isNot(contains('assets/pkg_a/models/\n')));
+        expect(
+          e.message,
+          endsWith(
+            'other.tflite is a file of pkg_other, so assets/pkg_other/models/ '
+            'is shared with that package: an app that uses both bundles the '
+            'file once.',
+          ),
+        );
+        expect(e.attempts.map((a) => a.detail), [
+          'assets/pkg_other/models/other.tflite is not in the app bundle.',
+          'assets/pkg_a/models/other.tflite is not in the app bundle.',
+        ]);
+        expect(e.toString(), contains('no bundled copy'));
+      }
+    });
+
+    test('an own file names only the package folder', () async {
+      final models = TestModels.bundled(bundle: MapAssetBundle({}));
+      try {
+        await models.load('a.tflite');
+        fail('expected notBundled');
+      } on TestModelException catch (e) {
+        expect(
+          e.message,
+          startsWith(
+            'a.tflite: no bundled copy (assets/pkg_a/models/a.tflite is not '
+            'an asset of this app).\n',
+          ),
+        );
+        expect(e.message, isNot(contains('pkg_other')));
+        expect(e.message, isNot(contains('shared')));
+        expect(e.attempts, hasLength(1));
+      }
+    });
+
+    test('bundledThenDownload: both folders, then the network', () async {
+      final models = TestModels.bundledThenDownload(
+        bundle: MapAssetBundle({}),
+        fetcher: serving(status: {'https://': 503}),
+        cacheDirectory: cacheDirectory,
+      );
+      await expectLater(
+        models.load('other.tflite'),
+        failsWith(
+          ModelErrorReason.httpError,
+          message:
+              'other.tflite: no bundled copy; GitHub 3x 503; '
+              'Hugging Face 3x 503.',
+        ),
+      );
+      final bundled = TestModels.bundledThenDownload(
+        bundle: MapAssetBundle({
+          'assets/pkg_other/models/other.tflite': ownerCopy,
+        }),
+        fetcher: noNetwork(),
+        cacheDirectory: cacheDirectory,
+      );
+      expect(await bundled.load('other.tflite'), ownerCopy);
+      final excluded = TestModels.bundledThenDownload(
+        bundle: MapAssetBundle({}),
+        allowedModels: const {},
+        fetcher: noNetwork(),
+        cacheDirectory: cacheDirectory,
+      );
+      try {
+        await excluded.load('other.tflite');
+        fail('expected notAllowed');
+      } on TestModelException catch (e) {
+        expect(e.reason, ModelErrorReason.notAllowed);
+        expect(e.attempts.map((a) => a.reason), [
+          ModelErrorReason.notBundled,
+          ModelErrorReason.notBundled,
+          ModelErrorReason.notAllowed,
+        ]);
+      }
+    });
+
+    test('share the download cache with their owner package', () async {
+      final mine = download();
+      expect(await mine.load('other.tflite'), ownerCopy);
+      expect(requests, [
+        Uri.parse(
+          '${kIsWeb ? rawOther : githubOther}/'
+          'other.tflite',
+        ),
+      ]);
+      // The owner package's own provider finds the copy without a request,
+      // and the other way round.
+      final owner = OtherModels.download(
+        cacheDirectory: cacheDirectory,
+        fetcher: noNetwork(),
+      );
+      expect(await owner.isAvailable('other.tflite'), isTrue);
+      expect(await owner.load('other.tflite'), ownerCopy);
+      await owner.remove('other.tflite');
+      expect(await mine.isAvailable('other.tflite'), isFalse);
+      final ownerOnline = OtherModels.download(
+        cacheDirectory: cacheDirectory,
+        fetcher: serving(),
+      );
+      expect(await ownerOnline.load('other.tflite'), ownerCopy);
+      final mineOffline = download(fetcher: noNetwork());
+      expect(await mineOffline.load('other.tflite'), ownerCopy);
+      expect(requests, hasLength(2));
+      await ownerOnline.clearCache();
+    });
+  });
+
   group('download', () {
     test('downloads from the first host, verifies and caches', () async {
       final models = download();
       expect(await models.load('a.tflite'), testFiles['a.tflite']);
       expect(requests, [Uri.parse(github('a.tflite'))]);
-      final offline = download(client: noNetwork());
+      final offline = download(fetcher: noNetwork());
       expect(await offline.isAvailable('a.tflite'), isTrue);
       expect(await offline.missing(['a.tflite', 'b.tflite']), ['b.tflite']);
       expect(await offline.load('a.tflite'), testFiles['a.tflite']);
@@ -197,7 +416,7 @@ void main() {
 
       final again = <ModelDownloadProgress>[];
       await download(
-        client: noNetwork(),
+        fetcher: noNetwork(),
       ).download(['a.tflite'], onProgress: again.add);
       expect(again.single.fraction, 1.0);
       expect(again.single.fileCount, 0);
@@ -205,7 +424,7 @@ void main() {
 
     test('a 503 is retried, then the next host serves the file', () async {
       final models = download(
-        client: serving(status: {githubA: 503, rawA: 503}),
+        fetcher: serving(status: {githubA: 503, rawA: 503}),
       );
       expect(await models.load('b.tflite'), testFiles['b.tflite']);
       expect(requests.map((u) => '$u'), [
@@ -219,7 +438,7 @@ void main() {
     for (final code in [403, 404]) {
       test('a $code moves to the next host at once', () async {
         final models = download(
-          client: serving(status: {githubA: code, rawA: code}),
+          fetcher: serving(status: {githubA: code, rawA: code}),
         );
         expect(await models.load('a.tflite'), testFiles['a.tflite']);
         expect(requests.map((u) => '$u'), [github('a.tflite'), hf('a.tflite')]);
@@ -231,7 +450,7 @@ void main() {
       () async {
         final wrong = Uint8List.fromList(List.filled(4096, 1));
         final models = download(
-          client: serving(body: {githubA: wrong, rawA: wrong, hfA: wrong}),
+          fetcher: serving(body: {githubA: wrong, rawA: wrong, hfA: wrong}),
         );
         await expectLater(
           models.load('a.tflite'),
@@ -248,9 +467,9 @@ void main() {
 
     test('unreachable hosts: offline, with the platform fix', () async {
       final models = download(
-        client: MockClient((r) async {
-          requests.add(r.url);
-          throw http.ClientException('Connection refused', r.url);
+        fetcher: FakeFetcher((r) async {
+          requests.add(r);
+          throw FakeNetworkException('Connection refused', r);
         }),
       );
       await expectLater(
@@ -265,7 +484,7 @@ void main() {
 
     test('a host that never answers: timeout', () async {
       final models = download(
-        client: MockClient((r) => Completer<http.Response>().future),
+        fetcher: FakeFetcher((r) => Completer<ModelFetchResponse>().future),
         timeout: const Duration(milliseconds: 20),
       );
       await expectLater(
@@ -274,8 +493,77 @@ void main() {
       );
     });
 
+    test('a body that stalls mid-way: timeout', () async {
+      final models = download(
+        fetcher: FakeFetcher((r) async {
+          requests.add(r);
+          final controller = StreamController<List<int>>();
+          controller.add(testFiles['gh_only.tflite']!.sublist(0, 10));
+          return ModelFetchResponse(statusCode: 200, body: controller.stream);
+        }),
+        timeout: const Duration(milliseconds: 20),
+      );
+      await expectLater(
+        models.load('gh_only.tflite'),
+        failsWith(ModelErrorReason.timeout, message: 'GitHub 3x timeout'),
+      );
+      expect(requests, hasLength(3));
+    });
+
+    test('a body that breaks off: offline, retried', () async {
+      var calls = 0;
+      final models = download(
+        fetcher: FakeFetcher((r) async {
+          requests.add(r);
+          calls++;
+          final bytes = testFiles['gh_only.tflite']!;
+          if (calls > 1) return fakeResponse(bytes, 200);
+          return ModelFetchResponse(
+            statusCode: 200,
+            body: Stream.fromFutures([
+              Future.value(bytes.sublist(0, 10)),
+              Future.error(const FakeNetworkException('reset', null)),
+            ]),
+          );
+        }),
+      );
+      expect(await models.load('gh_only.tflite'), testFiles['gh_only.tflite']);
+      expect(requests, hasLength(2));
+    });
+
+    test('progress follows the chunks of the body', () async {
+      final models = download(
+        fetcher: FakeFetcher((r) async {
+          requests.add(r);
+          return fakeResponse(
+            testFiles[r.pathSegments.last]!,
+            200,
+            chunkSize: 512,
+          );
+        }),
+      );
+      final events = <ModelDownloadProgress>[];
+      await models.download(['a.tflite'], onProgress: events.add);
+      // 4096 bytes in 512-byte chunks, then the final event.
+      expect(events.map((e) => e.fileBytes), [
+        for (var i = 1; i <= 8; i++) i * 512,
+        4096,
+      ]);
+      expect(events.last.fraction, 1.0);
+    });
+
+    test('debugCacheDirectory: the folder of the cache', () async {
+      final models = download();
+      final folder = await models.debugCacheDirectory('a.tflite');
+      expect(folder, cacheDirectory);
+      expect(
+        await TestModels.bundled().debugCacheDirectory('a.tflite'),
+        isNull,
+      );
+    });
+
     test('404 everywhere: notFound', () async {
-      final models = download(client: serving(status: {'https://': 404}));
+      final models = download(fetcher: serving(status: {'https://': 404}));
       await expectLater(
         models.load('a.tflite'),
         failsWith(
@@ -286,7 +574,10 @@ void main() {
     });
 
     test('allowedModels: anything else is notAllowed, no network', () async {
-      final models = download(client: noNetwork(), allowedModels: {'a.tflite'});
+      final models = download(
+        fetcher: noNetwork(),
+        allowedModels: {'a.tflite'},
+      );
       await expectLater(
         models.load('b.tflite'),
         failsWith(ModelErrorReason.notAllowed, message: 'allowedModels'),
@@ -332,11 +623,34 @@ void main() {
       await models.download(['a.tflite', 'other.tflite']);
       await models.remove('a.tflite');
       expect(await models.missing(['a.tflite', 'other.tflite']), ['a.tflite']);
+      await models.download(['a.tflite', 'b.tflite']);
       await models.clearCache();
-      expect(await models.missing(['a.tflite', 'other.tflite']), [
+      // Only the package's own files go; other.tflite belongs to pkg_other.
+      expect(await models.missing(['a.tflite', 'b.tflite', 'other.tflite']), [
         'a.tflite',
-        'other.tflite',
+        'b.tflite',
       ]);
+      // Downloads work again after clearCache.
+      final before = requests.length;
+      expect(await models.load('a.tflite'), testFiles['a.tflite']);
+      expect(requests, hasLength(before + 1));
+    });
+
+    test('clearCache leaves the files of another package alone', () async {
+      final mine = download();
+      await mine.download(['a.tflite', 'other.tflite']);
+      final owner = OtherModels.download(
+        cacheDirectory: cacheDirectory,
+        fetcher: noNetwork(),
+      );
+      await mine.clearCache();
+      expect(await mine.isAvailable('a.tflite'), isFalse);
+      expect(await owner.isAvailable('other.tflite'), isTrue);
+      expect(await mine.isAvailable('other.tflite'), isTrue);
+      await mine.download(['a.tflite']);
+      await owner.clearCache();
+      expect(await owner.isAvailable('other.tflite'), isFalse);
+      expect(await mine.isAvailable('a.tflite'), isTrue);
     });
   });
 
@@ -369,7 +683,7 @@ void main() {
     });
 
     test('no configured host carries the file: notFound', () async {
-      final models = download(client: noNetwork(), hosts: [hfA]);
+      final models = download(fetcher: noNetwork(), hosts: [hfA]);
       await expectLater(
         models.load('gh_only.tflite'),
         failsWith(ModelErrorReason.notFound, message: 'hosts'),
@@ -378,12 +692,12 @@ void main() {
 
     test('first host unreachable, then the second serves it', () async {
       final models = download(
-        client: MockClient((r) async {
-          requests.add(r.url);
-          if (r.url.host == 'down.example') {
-            throw http.ClientException('Connection refused', r.url);
+        fetcher: FakeFetcher((r) async {
+          requests.add(r);
+          if (r.host == 'down.example') {
+            throw FakeNetworkException('Connection refused', r);
           }
-          return http.Response.bytes(testFiles[r.url.pathSegments.last]!, 200);
+          return fakeResponse(testFiles[r.pathSegments.last]!, 200);
         }),
         hosts: ['https://down.example/m', hfA],
       );
@@ -398,7 +712,7 @@ void main() {
 
     test('wrong bytes from a custom host: checksumMismatch', () async {
       final models = download(
-        client: serving(
+        fetcher: serving(
           body: {
             'https://evil.example': Uint8List.fromList([1, 2, 3]),
           },
@@ -422,7 +736,7 @@ void main() {
           'assets/pkg_a/models/a.tflite': testFiles['a.tflite']!,
         }),
         allowedModels: {'b.tflite'},
-        httpClient: serving(),
+        fetcher: serving(),
         cacheDirectory: cacheDirectory,
       );
       expect(await models.missing(['a.tflite', 'b.tflite']), ['b.tflite']);
@@ -451,7 +765,7 @@ void main() {
     test('the summary starts with the missing bundle', () async {
       final models = TestModels.bundledThenDownload(
         bundle: MapAssetBundle({}),
-        httpClient: serving(status: {'https://': 503}),
+        fetcher: serving(status: {'https://': 503}),
         cacheDirectory: cacheDirectory,
       );
       await expectLater(
@@ -488,7 +802,7 @@ void main() {
     final unwritable = await createUnwritableCacheDirectory();
     if (unwritable == null) return; // The web cache falls back to memory.
     final models = TestModels.download(
-      httpClient: serving(),
+      fetcher: serving(),
       cacheDirectory: unwritable,
     );
     await expectLater(

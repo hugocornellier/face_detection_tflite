@@ -25,7 +25,7 @@ class ModelUsageScan {
   final List<String> files;
 
   /// One line per decision, such as
-  /// `lib/main.dart:12: AnimalDetector(poseModel: AnimalPoseModel.hrnet) -> superanimal_hrnet_w32_float16.tflite`.
+  /// `lib/main.dart:12: Detector(model: DetectorModel.large) -> large.tflite`.
   final List<String> reasons;
 }
 
@@ -46,8 +46,8 @@ ModelUsageScan scanModelUsage(
     for (final path in paths) path: stripCommentsAndStrings(sources[path]!),
   };
   // The option arguments of trigger calls, already decided by _applyCall:
-  // `tokens` must not count them again (`AnimalDetector(enablePose: false,
-  // poseModel: AnimalPoseModel.hrnet)` needs no HRNet).
+  // `tokens` must not count them again (`Detector(enableExtra: false,
+  // extraModel: ExtraModel.large)` needs no large file).
   final consumed = <String, List<(int, int)>>{};
 
   void need(Iterable<String> files, String why) {

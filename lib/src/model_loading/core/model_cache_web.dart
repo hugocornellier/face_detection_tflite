@@ -69,13 +69,30 @@ class ModelCache {
     }
   }
 
-  /// Removes every file from the cache.
-  Future<void> clear() async {
-    _memory.clear();
+  /// Null: the web cache has no folder (it is the Cache Storage cache
+  /// `<packageName>-<releaseTag>`).
+  Future<String?> directoryPath() async => null;
+
+  /// Removes the files named [fileNames]; every other entry stays.
+  ///
+  /// The Cache Storage cache itself is deleted once it holds nothing more.
+  Future<void> clear(Iterable<String> fileNames) async {
+    final names = fileNames.toSet();
+    if (names.isEmpty) return;
+    for (final name in names) {
+      _memory.remove(name);
+    }
     final storage = _storage();
     if (storage == null) return;
     try {
-      await storage.delete(_cacheName).toDart;
+      if (!(await storage.has(_cacheName).toDart).toDart) return;
+      final cache = await storage.open(_cacheName).toDart;
+      for (final name in names) {
+        await cache.delete(_key(name)).toDart;
+      }
+      if ((await cache.keys().toDart).toDart.isEmpty) {
+        await storage.delete(_cacheName).toDart;
+      }
     } catch (_) {
       // Storage became unavailable; nothing left to delete.
     }

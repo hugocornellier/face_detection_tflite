@@ -1,8 +1,46 @@
 import 'dart:convert';
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:face_detection_tflite/src/model_loading/core/model_loading_core.dart';
+
+/// A fake [ModelFetcher]: [handler] answers every GET.
+class FakeFetcher extends ModelFetcher {
+  FakeFetcher(this.handler);
+
+  final Future<ModelFetchResponse> Function(Uri uri) handler;
+
+  @override
+  Future<ModelFetchResponse> get(Uri uri) => handler(uri);
+}
+
+/// A response with [status] whose body is [bytes], in chunks of [chunkSize]
+/// bytes.
+ModelFetchResponse fakeResponse(
+  List<int> bytes,
+  int status, {
+  int chunkSize = 1000,
+}) => ModelFetchResponse(
+  statusCode: status,
+  contentLength: bytes.length,
+  body: Stream.fromIterable([
+    for (var i = 0; i < bytes.length; i += chunkSize)
+      bytes.sublist(
+        i,
+        i + chunkSize > bytes.length ? bytes.length : i + chunkSize,
+      ),
+  ]),
+);
+
+/// What a fetcher throws when there is no response (a refused connection).
+class FakeNetworkException implements Exception {
+  const FakeNetworkException(this.message, this.uri);
+
+  final String message;
+  final Uri? uri;
+
+  @override
+  String toString() => 'FakeNetworkException: $message, uri=$uri';
+}
 
 /// Deterministic fake model bytes.
 Uint8List testBytes(int length, int seed) =>
@@ -28,16 +66,18 @@ ModelFile _file(
   String name,
   String package,
   List<ModelHost> native,
-  List<ModelHost> web,
-) => ModelFile(
+  List<ModelHost> web, {
+  String? bundledDirectory,
+}) => ModelFile(
   name: name,
   sizeBytes: testFiles[name]!.length,
-  sha256: sha256.convert(testFiles[name]!).toString(),
+  sha256: sha256Hex(testFiles[name]!),
   description: 'Test file $name.',
   package: package,
   version: 'models-test',
   nativeHosts: native,
   webHosts: web,
+  bundledDirectory: bundledDirectory,
 );
 
 const _ghA = ModelHost(id: 'github', label: 'GitHub', base: githubA);
@@ -48,7 +88,8 @@ const _rawO = ModelHost(id: 'github', label: 'GitHub', base: rawOther);
 const _hfO = ModelHost(id: 'huggingface', label: 'Hugging Face', base: hfOther);
 
 /// A manifest of package `pkg_a` with three own files (gh_only.tflite is
-/// not on Hugging Face) and one file included from `pkg_other`.
+/// not on Hugging Face) and one file included from `pkg_other`, which is
+/// bundled in pkg_other's folder (as the generator writes it).
 final ModelManifest testManifest = ModelManifest(
   package: 'pkg_a',
   modelsClass: 'TestModels',
@@ -57,7 +98,13 @@ final ModelManifest testManifest = ModelManifest(
     _file('a.tflite', 'pkg_a', [_ghA, _hfA], [_rawA, _hfA]),
     _file('b.tflite', 'pkg_a', [_ghA, _hfA], [_rawA, _hfA]),
     _file('gh_only.tflite', 'pkg_a', [_ghA], [_rawA]),
-    _file('other.tflite', 'pkg_other', [_ghO, _hfO], [_rawO, _hfO]),
+    _file(
+      'other.tflite',
+      'pkg_other',
+      [_ghO, _hfO],
+      [_rawO, _hfO],
+      bundledDirectory: 'assets/pkg_other/models',
+    ),
   ],
   usage: const ModelUsage(
     triggers: ['TestDetector'],
@@ -87,6 +134,18 @@ final ModelManifest testManifest = ModelManifest(
   ),
 );
 
+/// The manifest of `pkg_other` itself, whose own file other.tflite is
+/// (the package testManifest borrows it from).
+final ModelManifest otherManifest = ModelManifest(
+  package: 'pkg_other',
+  modelsClass: 'OtherModels',
+  bundledDirectory: 'assets/pkg_other/models',
+  files: [
+    _file('other.tflite', 'pkg_other', [_ghO, _hfO], [_rawO, _hfO]),
+  ],
+  usage: const ModelUsage(triggers: ['OtherDetector'], baseFiles: []),
+);
+
 /// The test package's exception type.
 class TestModelException extends ModelException {
   const TestModelException({
@@ -108,7 +167,7 @@ class TestModels extends ModelProvider {
     super.cacheDirectory,
     super.attemptsPerHost,
     super.timeout,
-    super.httpClient,
+    super.fetcher,
   }) : super.download(testManifest);
 
   TestModels.bundledThenDownload({
@@ -119,11 +178,37 @@ class TestModels extends ModelProvider {
     super.cacheDirectory,
     super.attemptsPerHost,
     super.timeout,
-    super.httpClient,
+    super.fetcher,
   }) : super.bundledThenDownload(testManifest);
 
   TestModels.custom(Future<Uint8List> Function(String file) load)
     : super.custom(testManifest, load);
+
+  @override
+  TestModelException createException({
+    required ModelErrorReason reason,
+    required String file,
+    required List<ModelAttempt> attempts,
+    required String message,
+  }) => TestModelException(
+    reason: reason,
+    file: file,
+    attempts: attempts,
+    message: message,
+  );
+}
+
+/// pkg_other's own models class, to check that both packages share one
+/// cached copy of other.tflite.
+class OtherModels extends ModelProvider {
+  OtherModels.download({
+    super.hosts,
+    super.allowedModels,
+    super.cacheDirectory,
+    super.attemptsPerHost,
+    super.timeout,
+    super.fetcher,
+  }) : super.download(otherManifest);
 
   @override
   TestModelException createException({
