@@ -1,6 +1,6 @@
 name: face_detection_tflite
 description: "Advanced face & landmark detection, embedding and segmentation using on-device LiteRT (formerly TensorFlow Lite) models."
-version: 7.0.1
+version: 7.0.2
 
 repository: https://github.com/hugocornellier/face_detection_tflite
 homepage: https://github.com/hugocornellier/face_detection_tflite
@@ -30,7 +30,7 @@ dependencies:
   # declares hooks >=1.0.0, so a lockfile holding hooks 1.x fails every
   # profile and release build. Same compatibility-floor role as dartcv4.
   hooks: ^2.0.0
-  flutter_litert: ^4.4.0
+  flutter_litert: ^4.5.0
   web: ^1.1.1
   flutter_web_plugins:
     sdk: flutter
@@ -39,6 +39,13 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+
+dependency_overrides:
+  # CI only until flutter_litert 4.5.0 is on pub.dev; remove before publishing.
+  flutter_litert:
+    git:
+      url: https://github.com/hcornellier/flutter_litert.git
+      ref: 7a3143e91d18d5689f3143a5485035e9ea1c6823
 
 flutter:
   uses-material-design: true

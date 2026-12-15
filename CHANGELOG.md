@@ -1,3 +1,16 @@
+## 7.0.2
+
+* Uses the model loading core in flutter_litert 4.5.0; the package's own copy
+  is removed. No API change.
+* Depends on `flutter_litert` ^4.5.0. What apps gain from it: on Android, iOS,
+  macOS, Linux and Windows a download streams to disk instead of memory, and a
+  cut download resumes where it stopped, also after an app restart. The
+  `download()` and `bundledThenDownload()` constructors take two new optional
+  parameters, `headerTimeout` and `onCacheWriteFailed` (web).
+* The model loading types (`ModelException`, `ModelFile`, ...) are now the same
+  in every detection package on flutter_litert 4.5.0, so an app that imports
+  two of them no longer needs an import prefix for these names.
+
 ## 7.0.1
 
 * No more `crypto`, `http` or `path_provider` dependency. The SHA-256 check

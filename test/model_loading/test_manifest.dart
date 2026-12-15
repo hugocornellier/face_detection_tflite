@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:face_detection_tflite/src/model_loading/core/model_loading_core.dart';
+import 'package:flutter_litert/model_loading.dart';
 
 /// A fake [ModelFetcher]: [handler] answers every GET.
 class FakeFetcher extends ModelFetcher {

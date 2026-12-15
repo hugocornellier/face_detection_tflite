@@ -341,6 +341,8 @@ final models = FaceModels.download(
 | `attemptsPerHost` | `3` | Attempts at each host before the next one. Must be at least 1. |
 | `timeout` | 30 seconds | How long to wait for a host to answer, and for the next part of a file once it is arriving. Must be more than zero. |
 | `fetcher` | `ModelFetcher.platform(timeout: timeout)` | Performs every HTTP GET. Replaces the `httpClient` option of earlier versions. |
+| `headerTimeout` | `timeout` | How long to wait for a host's response headers. Must be more than zero. |
+| `onCacheWriteFailed` | a line in the app's log | Web only: called with a file the browser refused to store (quota). The file is then kept in memory for this page only. |
 | `directory`, `bundle` | each file's asset folder, `rootBundle` | `bundledThenDownload` only: where the bundled files are, as in `FaceModels.bundled()`. |
 
 A bad `attemptsPerHost` or `timeout` throws `ArgumentError` when the provider
@@ -530,11 +532,11 @@ try {
 }
 ```
 
-`FaceModelException` extends `ModelException`, which this package also exports. Each
-detection package has its own copy of `ModelException`, `ModelErrorReason`,
-`ModelFile` and the other shared names, so an app that imports two detection
-packages and uses one of these names imports one of the packages with a
-prefix (`import 'package:animal_detection/animal_detection.dart' as animal;`).
+`FaceModelException` extends `ModelException`, which this package also exports.
+`ModelException`, `ModelErrorReason`, `ModelFile` and the other shared names
+come from flutter_litert's [model loading](https://pub.dev/packages/flutter_litert#model-loading-types-for-packages), so every detection
+package built on it (flutter_litert 4.5.0 or later) exports the same types,
+and an app that imports two of them needs no import prefix for these names.
 
 | `reason` | When | What to do |
 |----------|------|------------|
@@ -575,6 +577,12 @@ Without network access a download fails with reason `offline` (or `timeout`).
 Bundle the models (A or B) for apps that must work offline.
 
 ### No extra dependencies
+
+Model loading is flutter_litert's [model loading](https://pub.dev/packages/flutter_litert#model-loading-types-for-packages), which this package
+already depends on. On Android, iOS, macOS, Linux and Windows a download
+streams to disk (a large file is never held whole in memory) and a cut
+download resumes where it stopped, also after an app restart; its docs cover
+this and `loadFile` and `importFile`.
 
 Model loading adds no packages to your app: no `http`, no `crypto` and no
 `path_provider`. The SHA-256 check is built in, downloads use `dart:io`'s
