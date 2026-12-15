@@ -79,7 +79,7 @@ packages:
       path: ".."
       relative: true
     source: path
-    version: "7.0.1"
+    version: "7.0.2"
   fake_async:
     dependency: transitive
     description:
@@ -125,11 +125,12 @@ packages:
   flutter_litert:
     dependency: "direct main"
     description:
-      name: flutter_litert
-      sha256: "2993089685f513bb18d35ff59fc4f522cf8e43c75b5f15f34455b436ede47df7"
-      url: "https://pub.dev"
-    source: hosted
-    version: "4.4.0"
+      path: "."
+      ref: "7a3143e91d18d5689f3143a5485035e9ea1c6823"
+      resolved-ref: "7a3143e91d18d5689f3143a5485035e9ea1c6823"
+      url: "https://github.com/hcornellier/flutter_litert.git"
+    source: git
+    version: "4.5.0"
   flutter_test:
     dependency: "direct dev"
     description: flutter

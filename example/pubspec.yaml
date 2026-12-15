@@ -19,7 +19,7 @@ dependencies:
   face_detection_tflite:
     path: ../
   # Direct dependency so the example can import OneEuroFilter from flutter_litert.
-  flutter_litert: ^4.4.0
+  flutter_litert: ^4.5.0
   flutter_colorpicker: ^1.1.0
   camera: ^0.12.0
   camera_desktop: ^2.0.0
@@ -32,6 +32,11 @@ dependencies:
 # not found"). Pin to 2.9.4, the last version that builds on macOS, until the
 # upstream package is fixed.
 dependency_overrides:
+  # CI only until flutter_litert 4.5.0 is on pub.dev; remove before publishing.
+  flutter_litert:
+    git:
+      url: https://github.com/hcornellier/flutter_litert.git
+      ref: 7a3143e91d18d5689f3143a5485035e9ea1c6823
   video_player_avfoundation: 2.9.4
 
 dev_dependencies:

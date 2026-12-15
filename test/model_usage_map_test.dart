@@ -1,10 +1,10 @@
 // The usage map that `download_models --auto` reads must pick exactly the
 // files each detector configuration loads (FaceDetector.modelFilesFor).
 
-import 'package:face_detection_tflite/src/model_loading/core/model_usage_scanner.dart';
 import 'package:face_detection_tflite/src/model_loading/face_detection_tflite_model_manifest.dart';
 import 'package:face_detection_tflite/src/shared/face_model_config.dart';
 import 'package:face_detection_tflite/face_detection_tflite.dart';
+import 'package:flutter_litert/model_loading_manifest.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 List<String> _sorted(Iterable<String> files) => files.toSet().toList()..sort();

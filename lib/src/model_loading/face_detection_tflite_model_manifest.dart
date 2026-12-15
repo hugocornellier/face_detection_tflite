@@ -7,7 +7,7 @@
 /// Pure Dart (no Flutter), so the command can import it.
 library;
 
-import 'core/model_manifest.dart';
+import 'package:flutter_litert/model_loading_manifest.dart';
 
 const _faceDetectionTfliteGithub = ModelHost(
   id: 'github',

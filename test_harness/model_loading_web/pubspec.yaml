@@ -14,6 +14,7 @@ dependencies:
     sdk: flutter
   face_detection_tflite:
     path: ../../
+  flutter_litert: ^4.5.0
 
 dev_dependencies:
   flutter_lints: ^6.0.0
@@ -24,6 +25,13 @@ dev_dependencies:
     sdk: flutter
   integration_test:
     sdk: flutter
+
+dependency_overrides:
+  # CI only until flutter_litert 4.5.0 is on pub.dev; remove before publishing.
+  flutter_litert:
+    git:
+      url: https://github.com/hcornellier/flutter_litert.git
+      ref: 7a3143e91d18d5689f3143a5485035e9ea1c6823
 
 flutter:
   assets:
