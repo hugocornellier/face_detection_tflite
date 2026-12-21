@@ -10,6 +10,9 @@
 * The model loading types (`ModelException`, `ModelFile`, ...) are now the same
   in every detection package on flutter_litert 4.5.0, so an app that imports
   two of them no longer needs an import prefix for these names.
+* Example: camera_desktop 3.0.0. Windows camera overlays are no longer
+  mirrored a second time, since 3.0.0 mirrors Windows frames like macOS and
+  Linux. The live camera keeps asking for BGRA frames on desktop.
 
 ## 7.0.1
 

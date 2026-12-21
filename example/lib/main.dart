@@ -1951,8 +1951,12 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
       camera,
       ResolutionPreset.medium,
       enableAudio: false,
-      imageFormatGroup: ImageFormatGroup
-          .yuv420, // prevents JPEG fallback on Android; ignored on desktop
+      // yuv420 prevents the JPEG fallback on Android. On desktop,
+      // camera_desktop would honour it too (2-plane NV12 frames), so ask for
+      // BGRA there to keep the frames the example has always used.
+      imageFormatGroup: (Platform.isAndroid || Platform.isIOS)
+          ? ImageFormatGroup.yuv420
+          : ImageFormatGroup.bgra8888,
     );
 
     await controller.initialize();
@@ -2168,8 +2172,10 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
         : cameraAspectRatio;
 
     final int turns = barQuarterTurns(_deviceOrientation);
-    final bool mirrorOverlayHorizontally =
-        (Platform.isAndroid && _isFrontCamera) || Platform.isWindows;
+    // Only Android front cameras need the overlay flipped. camera_desktop
+    // 3.0.0 mirrors Windows frames natively and no longer flips the
+    // preview, so Windows frames and preview agree, as on macOS and Linux.
+    final bool mirrorOverlayHorizontally = Platform.isAndroid && _isFrontCamera;
 
     return Scaffold(
       body: Stack(
