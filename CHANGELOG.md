@@ -1,7 +1,7 @@
 ## 7.0.2
 
 * Uses the model loading core in flutter_litert 4.5.0; the package's own copy
-  is removed. No API change.
+  is removed. No breaking change.
 * Depends on `flutter_litert` ^4.5.0. What apps gain from it: on Android, iOS,
   macOS, Linux and Windows a download streams to disk instead of memory, and a
   cut download resumes where it stopped, also after an app restart. The
