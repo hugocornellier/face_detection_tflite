@@ -7,7 +7,7 @@ library;
 import 'dart:io';
 
 import 'package:face_detection_tflite/src/model_loading/face_detection_tflite_model_manifest.dart';
-import 'package:face_detection_tflite/src/model_loading/core/model_cli.dart';
+import 'package:flutter_litert/model_loading_cli.dart';
 
 Future<void> main(List<String> arguments) async {
   exitCode = await runModelCli(arguments, faceDetectionTfliteModelManifest);

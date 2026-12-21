@@ -3,10 +3,15 @@
 /// The public model loading API of face_detection_tflite.
 library;
 
-export 'core/model_errors.dart'
-    show ModelAttempt, ModelErrorReason, ModelException;
-export 'core/model_http.dart' show ModelFetchResponse, ModelFetcher;
-export 'core/model_manifest.dart' show ModelFile, ModelHost;
-export 'core/model_progress.dart'
-    show ModelDownloadProgress, ModelDownloadProgressCallback;
+export 'package:flutter_litert/model_loading.dart'
+    show
+        ModelAttempt,
+        ModelDownloadProgress,
+        ModelDownloadProgressCallback,
+        ModelErrorReason,
+        ModelException,
+        ModelFetchResponse,
+        ModelFetcher,
+        ModelFile,
+        ModelHost;
 export 'face_detection_tflite_models.dart' show FaceModelException, FaceModels;

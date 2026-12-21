@@ -17,8 +17,8 @@
 import 'dart:js_interop';
 
 import 'package:face_detection_tflite/src/model_loading/face_detection_tflite_model_loading.dart';
-import 'package:face_detection_tflite/src/model_loading/core/model_sha256.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_litert/model_loading.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:web/web.dart' as web;
