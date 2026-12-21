@@ -89,8 +89,10 @@ void main() {
   });
 
   test('any other format.raw keeps the platform default', () {
-    // iOS reports an integer FourCC (kCVPixelFormatType_32BGRA here).
-    final frame = desktopFrame(1111970369, bgra);
+    // An integer FourCC other than BGRA (875704438 is
+    // kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange). Since flutter_litert
+    // 4.5.0, 1111970369 (kCVPixelFormatType_32BGRA) selects BGRA everywhere.
+    final frame = desktopFrame(875704438, bgra);
 
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     expect(decodeBgr(frame), bgr, reason: 'BGRA on macOS');
