@@ -1,6 +1,6 @@
 name: face_detection_tflite
 description: "Advanced face & landmark detection, embedding and segmentation using on-device LiteRT (formerly TensorFlow Lite) models."
-version: 7.0.2
+version: 7.0.3
 
 repository: https://github.com/hugocornellier/face_detection_tflite
 homepage: https://github.com/hugocornellier/face_detection_tflite
@@ -15,20 +15,23 @@ topics:
 environment:
   sdk: ">=3.10.0 <4.0.0"
   # flutter_test in Flutter 3.44 and earlier pins meta 1.18.0, which cannot
-  # coexist with dartcv4 2.3.1 (meta ^1.19.0). 3.47.5 is the validated floor.
+  # coexist with dartcv4 2.3.3 (meta ^1.19.0). 3.47.5 is the validated floor.
   flutter: ">=3.47.5"
 
 dependencies:
   flutter:
     sdk: flutter
   opencv_dart: ^2.2.2
-  # Direct constraint so resolution can never fall back to a dartcv4 whose iOS
-  # CMake hook hardcodes a 12.0 deployment target (rejected by Xcode 27).
-  # No Dart source imports it; it is a compatibility floor only.
-  dartcv4: ^2.3.1
-  # dartcv4 2.3.1's link hook uses the hooks 2.x LinkInput API but still
-  # declares hooks >=1.0.0, so a lockfile holding hooks 1.x fails every
-  # profile and release build. Same compatibility-floor role as dartcv4.
+  # Direct constraint that sets the oldest dartcv4 an app can get; no Dart
+  # source imports it. 2.3.3 is the floor because releases before 2.3.2 have a
+  # use-after-free in calls such as resize (opencv_dart issue #464), and 2.3.3
+  # fixes one more. It also keeps out releases whose iOS CMake hook hardcodes a
+  # 12.0 deployment target (rejected by Xcode 27).
+  dartcv4: ^2.3.3
+  # dartcv4's link hook needs the hooks 2.x LinkInput API, but dartcv4 itself
+  # still declares hooks >=1.0.0. With 2.3.3 its native_toolchain_cmake already
+  # asks for hooks 2.1 or newer; this floor stays as a direct guard, since hooks
+  # 1.x fails every profile and release build.
   hooks: ^2.0.0
   flutter_litert: ^4.5.0
   web: ^1.1.1

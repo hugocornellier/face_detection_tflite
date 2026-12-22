@@ -1727,7 +1727,7 @@ flutter build web
 
 ## Requirements
 
-- Dart 3.10+ and Flutter 3.47.5+ (`dartcv4 2.3.1` needs `meta 1.19.0`, which
+- Dart 3.10+ and Flutter 3.47.5+ (`dartcv4 2.3.3` needs `meta 1.19.0`, which
   older `flutter_test` pins rule out).
 - Android `minSdk` 24 and iOS 15.0 or newer, which `flutter_litert` 4.x needs.
   Both are Flutter's defaults for new apps.

@@ -12,7 +12,7 @@ dependencies:
     sdk: flutter
   cupertino_icons: ^1.0.8
   opencv_dart: ^2.2.2
-  dartcv4: ^2.3.1
+  dartcv4: ^2.3.3
   image_picker: ^1.2.1
   file_selector: ^1.1.0
   file_selector_macos: ^0.9.5

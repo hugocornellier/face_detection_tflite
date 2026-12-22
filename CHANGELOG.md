@@ -1,3 +1,10 @@
+## 7.0.3
+
+* Requires dartcv4 2.3.3 or newer, which fixes a rare random crash in OpenCV
+  calls such as resize (memory freed too early, opencv_dart issue #464).
+* Apps whose `pubspec.lock` holds an older dartcv4 get the fix with
+  `flutter pub upgrade`. No API change.
+
 ## 7.0.2
 
 * Uses the model loading core in flutter_litert 4.5.0; the package's own copy
