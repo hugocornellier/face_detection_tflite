@@ -1,0 +1,64 @@
+name: Resolve Gradle downloads from Google's copy of Maven Central, with longer retries
+description: >-
+  Two steps of flutter_litert's gradle-plugin-repositories action (its
+  .github/actions/gradle-plugin-repositories), copied as they are. Maven
+  Central answered 429 Too Many Requests to Android builds in hand_detection
+  (2026-12-09 and 2026-12-11) and pose_detection (2026-12-23), and Gradle gave
+  up after 3 tries within seconds. Gradle now gets Maven Central's
+  files from Google's copy and retries a failed download for about 4 minutes.
+runs:
+  using: composite
+  steps:
+    # Wherever a build names Maven Central, for plugins, settings, projects or
+    # build scripts, Google's copy takes its place, as in google/flutter-mediapipe,
+    # where Maven Central failed whole jobs on 8 of 50 runners and the copy
+    # answered on all 50 (2026-11-19). The copy gets a release about a day
+    # after Maven Central. Plugins come from Google's Maven, the copy and then
+    # the portal, which serves kotlin-dsl and sends what the copy has not got
+    # yet on to Maven Central.
+    - name: Resolve Gradle downloads from Google's copy of Maven Central
+      shell: bash
+      run: |
+        mkdir -p ~/.gradle/init.d
+        cat > ~/.gradle/init.d/plugin-repositories.init.gradle.kts <<'SCRIPT'
+        fun RepositoryHandler.useCopy() {
+            withType<MavenArtifactRepository>().whenObjectAdded {
+                if (url.toString() == "https://repo.maven.apache.org/maven2/") {
+                    url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                }
+            }
+        }
+        beforeSettings {
+            buildscript.repositories.useCopy()
+            dependencyResolutionManagement.repositories.useCopy()
+            pluginManagement.repositories {
+                useCopy()
+                google()
+                mavenCentral()
+                gradlePluginPortal()
+            }
+        }
+        allprojects {
+            buildscript.repositories.useCopy()
+            repositories.useCopy()
+        }
+        SCRIPT
+    # Gradle tries a download that failed on the network or with a 5xx, 408 or
+    # 429 3 times within a few seconds, and then gives up on that repository
+    # for the rest of the build. These make it 10 times, from 0.5 s apart, about
+    # 4 minutes in all. Gradle reads org.gradle.internal.repository.max.tentatives;
+    # the max.retries this action set before is read by nothing, so the build
+    # that failed on kotlin-dsl had 3 tries, not 10. They apply to every Gradle
+    # build on the runner, Flutter's own included build too. A "not found"
+    # (404) is never tried again; the Android builds handle that with
+    # scripts/gradle_not_found.sh.
+    - name: Retry Gradle downloads longer
+      shell: bash
+      run: |
+        mkdir -p ~/.gradle
+        cat >> ~/.gradle/gradle.properties <<'PROPS'
+        systemProp.org.gradle.internal.http.connectionTimeout=120000
+        systemProp.org.gradle.internal.http.socketTimeout=120000
+        systemProp.org.gradle.internal.repository.max.tentatives=10
+        systemProp.org.gradle.internal.repository.initial.backoff=500
+        PROPS
