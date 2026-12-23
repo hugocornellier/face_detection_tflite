@@ -127,6 +127,10 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-${{ hashFiles('example/android/**/*.gradle*', 'android/**/*.gradle*') }}
           restore-keys: gradle-${{ runner.os }}-
+      # Maven Central answered 429 Too Many Requests to the Gradle build:
+      # resolve it from Google's copy, with longer retries (flutter_litert's
+      # gradle-plugin-repositories action).
+      - uses: ./.github/actions/gradle-repositories
 
       # The package no longer ships its models: the app bundles the ones its
       # code uses (mode A, auto). The cache key follows the model manifest.
@@ -164,6 +168,21 @@ jobs:
           done
           echo "::error::flutter build apk failed after 3 attempts"
           exit 1
+
+      # What users ship: ahead-of-time compiled and stripped. The debug build
+      # above does not cover it.
+      - name: Build APK (release)
+        if: matrix.flutter-channel == 'stable'
+        working-directory: example
+        shell: bash
+        run: |
+          for try in 1 2 3; do
+            flutter build apk --release && break
+            if [ "$try" -eq 3 ]; then echo "::error::flutter build apk --release failed 3 times"; exit 1; fi
+            echo "::warning::release build attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
+          unzip -l build/app/outputs/flutter-apk/app-release.apk | grep "lib/.*dartcv"
 
   build-ios:
     name: Build iOS (${{ matrix.flutter-channel }})
@@ -214,9 +233,18 @@ jobs:
           done
           test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
 
+      # The app build downloads the OpenCV source from GitHub again, with no
+      # retry of its own, so try 3 times.
       - name: Build iOS (no codesign)
-        run: flutter build ios --debug --no-codesign
         working-directory: example
+        shell: bash
+        run: |
+          for try in 1 2 3; do
+            flutter build ios --debug --no-codesign && break
+            if [ "$try" -eq 3 ]; then echo "::error::flutter build ios --debug --no-codesign failed 3 times"; exit 1; fi
+            echo "::warning::flutter build ios --debug --no-codesign attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
 
   build-macos:
     name: Build macOS (${{ matrix.flutter-channel }})
@@ -256,9 +284,18 @@ jobs:
           done
           test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
 
+      # The app build downloads the OpenCV source from GitHub again, with no
+      # retry of its own, so try 3 times.
       - name: Build macOS
-        run: flutter build macos --debug
         working-directory: example
+        shell: bash
+        run: |
+          for try in 1 2 3; do
+            flutter build macos --debug && break
+            if [ "$try" -eq 3 ]; then echo "::error::flutter build macos --debug failed 3 times"; exit 1; fi
+            echo "::warning::flutter build macos --debug attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
 
   build-linux:
     name: Build Linux (${{ matrix.flutter-channel }})
@@ -330,9 +367,33 @@ jobs:
           done
           test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
 
+      # The app build downloads the OpenCV source from GitHub again, with no
+      # retry of its own, so try 3 times.
       - name: Build Linux
-        run: flutter build linux --debug
         working-directory: example
+        shell: bash
+        run: |
+          for try in 1 2 3; do
+            flutter build linux --debug && break
+            if [ "$try" -eq 3 ]; then echo "::error::flutter build linux --debug failed 3 times"; exit 1; fi
+            echo "::warning::flutter build linux --debug attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
+
+      # What users ship: ahead-of-time compiled and stripped. The debug build
+      # above does not cover it.
+      - name: Build Linux (release)
+        if: matrix.flutter-channel == 'stable'
+        working-directory: example
+        shell: bash
+        run: |
+          for try in 1 2 3; do
+            flutter build linux --release && break
+            if [ "$try" -eq 3 ]; then echo "::error::flutter build linux --release failed 3 times"; exit 1; fi
+            echo "::warning::release build attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
+          find build/linux/x64/release/bundle/lib -name "*dartcv*" | grep .
 
   build-windows:
     name: Build Windows (${{ matrix.flutter-channel }})
@@ -399,6 +460,30 @@ jobs:
           done
           test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
 
+      # The app build downloads the OpenCV source from GitHub again, with no
+      # retry of its own, so try 3 times.
       - name: Build Windows
-        run: flutter build windows --debug
         working-directory: example
+        shell: bash
+        run: |
+          for try in 1 2 3; do
+            flutter build windows --debug && break
+            if [ "$try" -eq 3 ]; then echo "::error::flutter build windows --debug failed 3 times"; exit 1; fi
+            echo "::warning::flutter build windows --debug attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
+
+      # What users ship: ahead-of-time compiled and stripped. The debug build
+      # above does not cover it.
+      - name: Build Windows (release)
+        if: matrix.flutter-channel == 'stable'
+        working-directory: example
+        shell: bash
+        run: |
+          for try in 1 2 3; do
+            flutter build windows --release && break
+            if [ "$try" -eq 3 ]; then echo "::error::flutter build windows --release failed 3 times"; exit 1; fi
+            echo "::warning::release build attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
+          find build/windows/x64/runner/Release -name "*dartcv*" | grep .

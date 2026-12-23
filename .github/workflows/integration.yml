@@ -30,6 +30,20 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      # `flutter test` first builds OpenCV (dartcv4), which downloads its source
+      # from GitHub with no retry of its own (HTTP 429 failed hand_detection's
+      # unit tests). Build it here with 3 tries; the test step reuses it and
+      # still runs every test once.
+      - name: Build OpenCV for the unit tests
+        shell: bash
+        run: |
+          for try in 1 2 3; do
+            flutter test test/face_detection_tflite_models_test.dart && break
+            if [ "$try" -eq 3 ]; then echo "::error::building OpenCV failed 3 times"; exit 1; fi
+            echo "::warning::OpenCV build attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
+
       - name: Run unit tests with coverage
         run: flutter test --coverage
 
@@ -56,6 +70,19 @@ jobs:
 
       - name: Install dependencies
         run: flutter pub get
+
+      # `flutter test` first builds OpenCV (dartcv4), which downloads its source
+      # from GitHub with no retry of its own. Build it here
+      # with 3 tries; the test step reuses it and still runs every test once.
+      - name: Build OpenCV for the Chrome tests
+        shell: bash
+        run: |
+          for try in 1 2 3; do
+            flutter test --platform chrome test/face_detection_tflite_models_test.dart && break
+            if [ "$try" -eq 3 ]; then echo "::error::building OpenCV failed 3 times"; exit 1; fi
+            echo "::warning::OpenCV build attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
 
       # Browser-side unit tests: the web-only pure-Dart logic compiled by
       # dart2js instead of the VM, which is where JS number semantics (no
@@ -196,6 +223,20 @@ jobs:
             sleep 30
           done
           test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
+
+      # The app build downloads the OpenCV source from GitHub with no retry of
+      # its own. Do it here with 3 tries; the tests below reuse it, and a
+      # failed test is never run again.
+      - name: Build OpenCV for the app tests
+        working-directory: example
+        shell: bash
+        run: |
+          for try in 1 2 3; do
+            flutter build macos --debug && break
+            if [ "$try" -eq 3 ]; then echo "::error::flutter build macos --debug failed 3 times"; exit 1; fi
+            echo "::warning::flutter build macos --debug attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
 
       # Due to a Flutter macOS test runner bug, tests must be run one file
       # at a time with a process kill between runs. Running them together
@@ -341,6 +382,14 @@ jobs:
           done
           test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
 
+      # Google ML Kit's pods have no arm64 simulator build, and Flutter leaves
+      # arm64 out only when ios/Pods already exists. It checks that before it
+      # runs `pod install`, so on a clean machine the first build picked arm64
+      # and always failed to link. Install the pods first.
+      - name: Set up CocoaPods before the first build
+        working-directory: example
+        run: flutter build ios --config-only --debug --simulator
+
       - name: Boot iOS simulator
         run: |
           UDID=$(xcrun simctl list devices available --json | python3 -c "
@@ -450,6 +499,10 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-${{ hashFiles('example/android/**/*.gradle*', 'android/**/*.gradle*') }}
           restore-keys: gradle-${{ runner.os }}-
+      # Maven Central answered 429 Too Many Requests to the Gradle build:
+      # resolve it from Google's copy, with longer retries (flutter_litert's
+      # gradle-plugin-repositories action).
+      - uses: ./.github/actions/gradle-repositories
 
       - name: Install example dependencies
         run: flutter pub get
@@ -730,6 +783,20 @@ jobs:
           echo "LIBGL_ALWAYS_SOFTWARE=1" >> "$GITHUB_ENV"
           echo "GDK_BACKEND=x11" >> "$GITHUB_ENV"
 
+      # The app build downloads the OpenCV source from GitHub with no retry of
+      # its own. Do it here with 3 tries; the tests below reuse it, and a
+      # failed test is never run again.
+      - name: Build OpenCV for the app tests
+        working-directory: example
+        shell: bash
+        run: |
+          for try in 1 2 3; do
+            flutter build linux --debug && break
+            if [ "$try" -eq 3 ]; then echo "::error::flutter build linux --debug failed 3 times"; exit 1; fi
+            echo "::warning::flutter build linux --debug attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
+
       # Flutter desktop integration tests may exit non-zero even when all
       # tests pass (app process teardown issue). Pipe output through tee and
       # check the actual test output instead of relying on the exit code.
@@ -859,6 +926,20 @@ jobs:
             sleep 30
           done
           test "$(ls assets/face_detection_tflite/models/*.tflite | wc -l)" -eq 12
+
+      # The app build downloads the OpenCV source from GitHub with no retry of
+      # its own. Do it here with 3 tries; the tests below reuse it, and a
+      # failed test is never run again.
+      - name: Build OpenCV for the app tests
+        working-directory: example
+        shell: bash
+        run: |
+          for try in 1 2 3; do
+            flutter build windows --debug && break
+            if [ "$try" -eq 3 ]; then echo "::error::flutter build windows --debug failed 3 times"; exit 1; fi
+            echo "::warning::flutter build windows --debug attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
 
       # Windows has the same "Error waiting for a debug connection" bug as
       # macOS when running multiple test files together. Run sequentially.
