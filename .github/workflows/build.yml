@@ -194,6 +194,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The example's video player needs Xcode 26; the runner's default is 16.4.
+      - name: Select Xcode 26.3
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+          xcodebuild -version
+          test "$(xcodebuild -version | head -n 1)" = "Xcode 26.3"
+
       - uses: subosito/flutter-action@v2
         with:
           channel: ${{ matrix.flutter-channel }}
@@ -255,6 +262,13 @@ jobs:
         flutter-channel: [stable]
     steps:
       - uses: actions/checkout@v7
+
+      # The example's video player needs Xcode 26; the runner's default is 16.4.
+      - name: Select Xcode 26.3
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+          xcodebuild -version
+          test "$(xcodebuild -version | head -n 1)" = "Xcode 26.3"
 
       - uses: subosito/flutter-action@v2
         with:
@@ -448,7 +462,7 @@ jobs:
       - name: Download example models (mode A, auto)
         working-directory: example
         shell: bash
-        timeout-minutes: 30
+        timeout-minutes: 60
         run: |
           # A cold dartcv4 build hook downloads the OpenCV source from GitHub
           # with no retry (a 504 failed an iOS job in cat's count), so try 3 times.
