@@ -2,6 +2,8 @@
 
 This example app demonstrates the full capabilities of the `face_detection_tflite` package with two comprehensive detection modes.
 
+Building for iOS or macOS needs Xcode 26 or later.
+
 ## Features
 
 ### 🖼️ Still Image Detection
