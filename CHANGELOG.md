@@ -1,3 +1,9 @@
+## Unreleased
+
+* `intel0095_float32.tflite` is now also on Hugging Face, so every
+  model file has a backup host: a download no longer fails when GitHub is
+  unreachable. The file and its SHA-256 are unchanged. No API change.
+
 ## 7.0.3
 
 * Requires dartcv4 2.3.3 or newer, which fixes a rare random crash in OpenCV

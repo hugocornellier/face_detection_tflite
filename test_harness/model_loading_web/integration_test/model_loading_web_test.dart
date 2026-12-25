@@ -25,13 +25,13 @@ import 'package:web/web.dart' as web;
 
 import 'web_test_reporting.dart';
 
-/// The one file the harness bundles (GitHub only).
+/// The one file the harness bundles.
 const String bundledFile = 'intel0095_float32.tflite';
 
-/// A file it downloads (on GitHub and Hugging Face).
+/// A file it downloads.
 const String downloadFile = 'face_landmark.tflite';
 
-/// A second file it downloads (on GitHub and Hugging Face). Mode D excludes it.
+/// A second file it downloads. Mode D excludes it.
 const String excludedFile = 'iris_landmark.tflite';
 
 /// A host nothing listens on (connection refused at once).
@@ -301,10 +301,13 @@ void main() {
     }, timeout: _networkTimeout);
 
     test('a file no configured host carries fails with notFound', () async {
-      final models = FaceModels.download(hosts: [huggingFaceHost]);
+      final models = FaceModels.download(
+        attemptsPerHost: _attempts,
+        hosts: ['$huggingFaceHost/no-such-folder'],
+      );
       final error = await _failure(models.load(bundledFile));
       expect(error.reason, ModelErrorReason.notFound);
-    });
+    }, timeout: _networkTimeout);
 
     test('an unreachable host alone fails with offline and the fix', () async {
       final models = FaceModels.download(

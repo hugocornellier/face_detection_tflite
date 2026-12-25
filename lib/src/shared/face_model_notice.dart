@@ -11,9 +11,9 @@ Version 2.0. See LICENSE.
 The model files this package uses are not part of the pub.dev package. They are
 published as assets of the models-v2 release
 (https://github.com/hugocornellier/face_detection_tflite/releases/tag/models-v2)
-and, except intel0095_float32.tflite, mirrored at
+and mirrored at
 https://huggingface.co/hugocornellier/face_detection_tflite-models
-(commit bab8d9181edf24432bf2dd121f557d6f8289a1ef). Apps that bundle or
+(commit 96674022f2dc9166b940e19d17408c50b320bb6a). Apps that bundle or
 download them must keep the notices below.
 
 --------------------------------------------------------------------------------

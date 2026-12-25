@@ -27,10 +27,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// The face embedding model. GitHub only.
+/// The face embedding model.
 const String testFile = 'intel0095_float32.tflite';
 
-/// A model file the standard detection loads, also on Hugging Face.
+/// A model file the standard detection loads.
 const String otherFile = 'face_landmark.tflite';
 
 /// Another model file the standard detection loads.
@@ -593,13 +593,14 @@ void main() {
     }, timeout: _networkTimeout);
 
     test('a file no configured host carries fails with notFound', () async {
-      // The embedding model is on GitHub only (the pinned Hugging Face commit
-      // predates it).
-      final models = FaceModels.download(hosts: [huggingFaceHost]);
+      final models = FaceModels.download(
+        attemptsPerHost: _attempts,
+        hosts: ['$huggingFaceHost/no-such-folder'],
+      );
       final error = await _failure(models.load(testFile));
       expect(error.reason, ModelErrorReason.notFound);
       expect(error.file, testFile);
-    });
+    }, timeout: _networkTimeout);
   });
 
   // The real hosts do this now and then. Fake hosts do it in every run, so

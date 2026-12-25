@@ -120,7 +120,7 @@ table with SHA-256 sums. Each file's source and licence is in
 
 The files come from the
 [`models-v2` release](https://github.com/hugocornellier/face_detection_tflite/releases/tag/models-v2),
-with every file except `intel0095_float32.tflite` also on
+with the same files on
 [Hugging Face](https://huggingface.co/hugocornellier/face_detection_tflite-models)
 as a backup host. Every file is checked against its SHA-256, whichever host
 served it.
@@ -363,10 +363,10 @@ the same files on `raw.githubusercontent.com` at the release tag:
 
 | Platform | `defaultHosts`, in order |
 |---|---|
-| Android, iOS, macOS, Windows, Linux | `https://github.com/hugocornellier/face_detection_tflite/releases/download/models-v2`<br>`https://huggingface.co/hugocornellier/face_detection_tflite-models/resolve/bab8d9181edf24432bf2dd121f557d6f8289a1ef` |
-| Web | `https://raw.githubusercontent.com/hugocornellier/face_detection_tflite/models-v2/assets/models`<br>`https://huggingface.co/hugocornellier/face_detection_tflite-models/resolve/bab8d9181edf24432bf2dd121f557d6f8289a1ef` |
+| Android, iOS, macOS, Windows, Linux | `https://github.com/hugocornellier/face_detection_tflite/releases/download/models-v2`<br>`https://huggingface.co/hugocornellier/face_detection_tflite-models/resolve/96674022f2dc9166b940e19d17408c50b320bb6a` |
+| Web | `https://raw.githubusercontent.com/hugocornellier/face_detection_tflite/models-v2/assets/models`<br>`https://huggingface.co/hugocornellier/face_detection_tflite-models/resolve/96674022f2dc9166b940e19d17408c50b320bb6a` |
 
-Not every file is on Hugging Face: `intel0095_float32.tflite` is on GitHub only, and Hugging Face is skipped for it.
+Every file is on both hosts.
 
 A default host's URL in `hosts` stands for its kind (GitHub or Hugging Face),
 not for that exact URL: for each file it means that file's own host of that
@@ -684,7 +684,7 @@ The Dart code in this package is Apache 2.0 (see [`LICENSE`](LICENSE)). The mode
 
 ### Where the files are hosted
 
-This package ships no model files on pub.dev. Each file is published unchanged as an asset of the [`models-v2` GitHub release](https://github.com/hugocornellier/face_detection_tflite/releases/tag/models-v2) (with `LICENSE` and `NOTICE`), and all except `intel0095_float32.tflite` are mirrored on Hugging Face at [hugocornellier/face_detection_tflite-models](https://huggingface.co/hugocornellier/face_detection_tflite-models), pinned to commit `bab8d9181edf24432bf2dd121f557d6f8289a1ef`. `intel0095_float32.tflite` is on GitHub only for now. On the web the GitHub files are fetched from `raw.githubusercontent.com` at the `models-v2` tag, because GitHub release downloads send no CORS headers. Whichever host a file comes from, the downloader and `dart run face_detection_tflite:download_models` check it against the SHA-256 in this package's built-in table.
+This package ships no model files on pub.dev. Each file is published unchanged as an asset of the [`models-v2` GitHub release](https://github.com/hugocornellier/face_detection_tflite/releases/tag/models-v2) (with `LICENSE` and `NOTICE`), and mirrored on Hugging Face at [hugocornellier/face_detection_tflite-models](https://huggingface.co/hugocornellier/face_detection_tflite-models), pinned to commit `96674022f2dc9166b940e19d17408c50b320bb6a`. On the web the GitHub files are fetched from `raw.githubusercontent.com` at the `models-v2` tag, because GitHub release downloads send no CORS headers. Whichever host a file comes from, the downloader and `dart run face_detection_tflite:download_models` check it against the SHA-256 in this package's built-in table.
 
 ### Only the models you use
 

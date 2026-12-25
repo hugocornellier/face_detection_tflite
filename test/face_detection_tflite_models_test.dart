@@ -51,6 +51,46 @@ void main() {
     },
   );
 
+  // One host means one outage stops every download of that file. A file that
+  // cannot be on both hosts (a licence that forbids the mirror, for example)
+  // goes in this list, with the reason.
+  const singleHostFiles = <String>{};
+
+  test('every file is on GitHub and on Hugging Face, on every platform', () {
+    for (final file in manifest.files) {
+      if (singleHostFiles.contains(file.name)) continue;
+      for (final hosts in [file.nativeHosts, file.webHosts]) {
+        expect(hosts.map((h) => h.id), [
+          'github',
+          'huggingface',
+        ], reason: '${file.name} needs a second host');
+      }
+    }
+    expect(
+      manifest.files.map((f) => f.name),
+      containsAll(singleHostFiles),
+      reason: 'singleHostFiles names a file the package no longer has',
+    );
+  });
+
+  test('the Hugging Face hosts are pinned to one full commit hash', () {
+    final bases = {
+      for (final file in manifest.files)
+        for (final host in [...file.nativeHosts, ...file.webHosts])
+          if (host.id == 'huggingface') host.base,
+    };
+    expect(bases, hasLength(1));
+    expect(
+      bases.single,
+      matches(
+        RegExp(
+          r'^https://huggingface\.co/hugocornellier/face_detection_tflite-models'
+          r'/resolve/[0-9a-f]{40}$',
+        ),
+      ),
+    );
+  });
+
   test('generated for a compatible model loading core', () {
     expect(
       isModelLoadingCoreCompatible(major: 3, minor: 3),
