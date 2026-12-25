@@ -265,6 +265,7 @@ jobs:
             embedding_match_test.dart
             gpu_delegate_test.dart
             error_recovery_test.dart
+            bad_image_test.dart
             edge_cases_test.dart
             all_model_variants_test.dart
             concurrency_stress_test.dart
@@ -423,7 +424,7 @@ jobs:
           # stream is connected (flutter_litert's scripts/ios_simulator_launch).
           launch_gate="$GITHUB_WORKSPACE/.github/scripts/ios_simulator_launch"
           export IOS_LAUNCH_GATE_LOG="$RUNNER_TEMP/ios-launch-gate.log"
-          for test_file in face_detection_integration_test.dart model_loading_integration_test.dart; do
+          for test_file in face_detection_integration_test.dart model_loading_integration_test.dart bad_image_test.dart; do
           attempt_timeout=2400
           max=5
           ok=0
@@ -551,6 +552,7 @@ jobs:
             embedding_match_test.dart
             gpu_delegate_test.dart
             error_recovery_test.dart
+            bad_image_test.dart
             edge_cases_test.dart
             all_model_variants_test.dart
             concurrency_stress_test.dart
@@ -796,6 +798,7 @@ jobs:
             embedding_match_test.dart
             gpu_delegate_test.dart
             error_recovery_test.dart
+            bad_image_test.dart
             edge_cases_test.dart
             all_model_variants_test.dart
             concurrency_stress_test.dart
@@ -935,6 +938,7 @@ jobs:
             embedding_match_test.dart
             gpu_delegate_test.dart
             error_recovery_test.dart
+            bad_image_test.dart
             edge_cases_test.dart
             all_model_variants_test.dart
             concurrency_stress_test.dart
