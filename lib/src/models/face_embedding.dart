@@ -485,8 +485,11 @@ List<double> similarityTransformFit(List<double> src, List<double> dst) {
 /// Warps [src] with the 2x3 affine [matrix] (row-major) into an
 /// [outSize] x [outSize] crop, using INTER_LINEAR and a black border.
 ///
-/// Returns the crop; the caller must dispose it.
+/// Returns the crop; the caller must dispose it. Throws a [StateError] when
+/// [src] is empty, which OpenCV refuses with a C++ exception (see
+/// [_decodeImageBytes]).
 cv.Mat _warpAffineSquare(cv.Mat src, List<double> matrix, int outSize) {
+  if (src.isEmpty) _throwUnusableSize(src.cols, src.rows);
   final cv.Mat m = cv.Mat.zeros(2, 3, cv.MatType.CV_64FC1);
   try {
     for (int i = 0; i < 6; i++) {

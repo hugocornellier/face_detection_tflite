@@ -341,7 +341,7 @@ class SegmentationWorker extends IsolateWorkerBase {
         .materialize();
     final Uint8List imageBytes = imageBB.asUint8List();
 
-    final cv.Mat image = cv.imdecode(imageBytes, cv.IMREAD_COLOR);
+    final cv.Mat image = _decodeImageBytes(imageBytes);
     if (image.isEmpty) {
       throw SegmentationException(
         SegmentationError.imageDecodeFailed,
@@ -393,6 +393,18 @@ class SegmentationWorker extends IsolateWorkerBase {
   ) {
     final int originalWidth = image.cols;
     final int originalHeight = image.rows;
+    if (!_canLetterbox(
+      originalWidth,
+      originalHeight,
+      state.inputWidth,
+      state.inputHeight,
+    )) {
+      throw SegmentationException(
+        SegmentationError.imageTooSmall,
+        'Image ${originalWidth}x$originalHeight is too thin to scale to '
+        '${state.inputWidth}x${state.inputHeight}',
+      );
+    }
 
     // Convert directly into the interpreter's input tensor view - skips both
     // the per-call Float32List allocation and the extra copy.

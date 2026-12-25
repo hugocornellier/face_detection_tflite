@@ -1537,7 +1537,7 @@ class FaceDetector {
           bytesEqual(bytes, cachedBytes)) {
         return cached;
       }
-      final mat = cv.imdecode(bytes, cv.IMREAD_COLOR);
+      final mat = _decodeImageBytes(bytes);
       if (mat.isEmpty) {
         mat.dispose();
         throwDecodeFailure();
@@ -1700,10 +1700,7 @@ class FaceDetector {
           // landmarks were unavailable on the main isolate and maps to a
           // null entry, matching the per-face failure behavior.
           final Float64List landmarks = message['landmarks'] as Float64List;
-          final cv.Mat image = cv.imdecode(
-            _extractBytes(message),
-            cv.IMREAD_COLOR,
-          );
+          final cv.Mat image = _decodeImageBytes(_extractBytes(message));
           try {
             final embeddings = <Float32List?>[];
             for (int i = 0; i + 7 < landmarks.length; i += 8) {
