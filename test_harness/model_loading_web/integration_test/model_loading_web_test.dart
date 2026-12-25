@@ -294,17 +294,39 @@ Future<FaceModelException> _failure(Future<Object?> future) async {
   return error! as FaceModelException;
 }
 
-/// The built-in fetcher, recording the URLs it requests.
+/// The built-in fetcher, recording the URL of each download.
+///
+/// The loader asks a host again after a failure that may go away (a network
+/// error, a timeout, HTTP 408, 429 or 5xx), and the real hosts have those now
+/// and then. Such a retry is still the same download, so it is not recorded
+/// again. Any other repeated request is, a second one after a 404 included.
 class _CountingFetcher extends ModelFetcher {
   final ModelFetcher _inner = ModelFetcher.platform();
   final List<Uri> urls = [];
+  final Set<Uri> _mayRetry = {};
 
   int get requests => urls.length;
 
   @override
-  Future<ModelFetchResponse> get(Uri uri) {
-    urls.add(uri);
-    return _inner.get(uri);
+  Future<ModelFetchResponse> get(Uri uri) async {
+    if (!_mayRetry.remove(uri)) urls.add(uri);
+    final ModelFetchResponse response;
+    try {
+      response = await _inner.get(uri);
+    } catch (_) {
+      _mayRetry.add(uri);
+      rethrow;
+    }
+    final status = response.statusCode;
+    if (status == 408 || status == 429 || status >= 500) _mayRetry.add(uri);
+    return ModelFetchResponse(
+      statusCode: status,
+      contentLength: response.contentLength,
+      body: response.body.handleError((Object error, StackTrace stack) {
+        _mayRetry.add(uri);
+        Error.throwWithStackTrace(error, stack);
+      }),
+    );
   }
 }
 
