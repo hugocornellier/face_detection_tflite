@@ -21,8 +21,9 @@ import 'package:face_detection_tflite/src/model_loading/face_detection_tflite_mo
 import 'package:flutter/foundation.dart';
 import 'package:flutter_litert/model_loading.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:integration_test/integration_test.dart';
 import 'package:web/web.dart' as web;
+
+import 'web_test_reporting.dart';
 
 /// The one file the harness bundles (GitHub only).
 const String bundledFile = 'intel0095_float32.tflite';
@@ -70,7 +71,7 @@ void expectVerified(String name, Uint8List bytes) {
 }
 
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  reportTestsToDriver();
 
   Future<void> clearDownloads() => FaceModels.download().clearCache();
 
