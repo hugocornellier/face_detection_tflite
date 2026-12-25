@@ -395,7 +395,13 @@ jobs:
       # and always failed to link. Install the pods first.
       - name: Set up CocoaPods before the first build
         working-directory: example
-        run: flutter build ios --config-only --debug --simulator
+        run: |
+          for try in 1 2 3; do
+            flutter build ios --config-only --debug --simulator && break
+            if [ "$try" -eq 3 ]; then echo "::error::CocoaPods setup failed 3 times"; exit 1; fi
+            echo "::warning::CocoaPods setup attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
 
       - name: Boot iOS simulator
         run: |
