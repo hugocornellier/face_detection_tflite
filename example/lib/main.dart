@@ -1360,6 +1360,8 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
 
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
       _accelerometerSub = accelerometerEventStream().listen((event) {
+        // Lying flat, the phone gives no clear direction: keep the last one.
+        if (event.x.abs() < 4 && event.y.abs() < 4) return;
         final next = event.x.abs() > event.y.abs()
             ? (event.x > 0
                   ? DeviceOrientation.landscapeLeft
@@ -2171,7 +2173,11 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
         ? 1.0 / cameraAspectRatio
         : cameraAspectRatio;
 
-    final int turns = barQuarterTurns(_deviceOrientation);
+    // The bar turns with the phone only while the screen itself stays portrait
+    // (rotation lock). A screen that has turned already shows the bar upright.
+    final int turns = MediaQuery.orientationOf(context) == Orientation.landscape
+        ? 0
+        : barQuarterTurns(_deviceOrientation);
     // Only Android front cameras need the overlay flipped. camera_desktop
     // 3.0.0 mirrors Windows frames natively and no longer flips the
     // preview, so Windows frames and preview agree, as on macOS and Linux.
