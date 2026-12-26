@@ -24,10 +24,12 @@ test failed, and 2 when the run did not get that far: the app did not build or
 start, it stopped before its tests had finished, or the limit was reached. A
 job that tries again may do so on 2; it is a failure all the same.
 
-An app that stops in the middle of its tests gets one new attempt in a job, not
-more: the second time the same command does that, this exits 1, and so does
-every later attempt, without a run. $RUNNER_TEMP/integration_test_stops.json
-holds the count; a job that repeats a run on purpose deletes it before each.
+A test that fails gets no new attempt in a job: the same command then exits 1
+every time, without a run, so a test that fails now and then cannot turn green.
+An app that stops in the middle of its tests gets one new attempt, not more:
+the second time the same command does that, this exits 1, and so does every
+later attempt. $RUNNER_TEMP/integration_test_stops.json holds what happened; a
+job that repeats a run on purpose deletes it before each.
 """
 import glob
 import json
@@ -162,8 +164,8 @@ def print_crash_reports(since):
             print('  not readable: %r' % error)
 
 
-class Stops:
-    """The runs of one command, in this job, whose app stopped before its tests had finished."""
+class Earlier:
+    """What happened to one command earlier in this job: tests that failed, apps that stopped too soon."""
 
     def __init__(self, args):
         folder = os.environ.get('RUNNER_TEMP')
@@ -173,10 +175,11 @@ class Stops:
         if self.path and os.path.exists(self.path):
             with open(self.path, encoding='utf-8') as file:
                 self.all = json.load(file)
-        self.seen = self.all.setdefault(self.key, [])
+        seen = self.all.setdefault(self.key, {'failed': [], 'stopped': []})
+        self.failed, self.stopped = seen['failed'], seen['stopped']
 
-    def add(self, text):
-        self.seen.append(text)
+    def add(self, seen, text):
+        seen.append(text)
         if self.path:
             with open(self.path, 'w', encoding='utf-8') as file:
                 json.dump(self.all, file)
@@ -187,10 +190,13 @@ def main(args):
     limit = 0
     if args and args[0].startswith('--limit='):
         limit = int(args.pop(0).split('=', 1)[1])
-    stops = Stops(args)
-    if len(stops.seen) > 1:
+    earlier = Earlier(args)
+    if earlier.failed:
+        print('::error::not run again: a test failed in an earlier attempt (%s)' % earlier.failed[0])
+        return 1
+    if len(earlier.stopped) > 1:
         print('::error::not run again: the app stopped in the middle of its tests in %d attempts (%s)' % (
-            len(stops.seen), '; '.join(stops.seen)))
+            len(earlier.stopped), '; '.join(earlier.stopped)))
         return 1
     folder = tempfile.mkdtemp()
     path = os.path.join(folder, 'report.json')
@@ -219,17 +225,19 @@ def main(args):
         print('::warning::flutter test did not exit within %d s of a complete, successful report' % EXIT_GRACE)
         code = 0
     if report.good and code == 0:
-        if stops.seen:
+        if earlier.stopped:
             print('::warning::passed, but in an earlier attempt the app stopped in the middle of its tests (%s)'
-                  % stops.seen[0])
+                  % earlier.stopped[0])
         return 0
     if report.failed:
+        earlier.add(earlier.failed, report.failed[0])
         return 1
     if stopped:
-        stops.add('%d of %d tests finished, cut off: %s' % (
+        earlier.add(earlier.stopped, '%d of %d tests finished, cut off: %s' % (
             report.finished, report.declared, (report.cut_off or ['unknown'])[0]))
-        if len(stops.seen) > 1:
-            print('::error::the app stopped in the middle of its tests in an earlier attempt, too (%s)' % stops.seen[0])
+        if len(earlier.stopped) > 1:
+            print('::error::the app stopped in the middle of its tests in an earlier attempt, too (%s)'
+                  % earlier.stopped[0])
             return 1
     return 2
 
