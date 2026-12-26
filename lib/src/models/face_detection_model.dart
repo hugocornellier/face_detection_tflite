@@ -534,11 +534,13 @@ class FaceDetection {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    _delegate?.delete();
-    _delegate = null;
     _iso?.close();
     _compiledModel?.close();
     _itp?.close();
+    // The delegate must outlive the interpreter: closing the interpreter still
+    // calls into it.
+    _delegate?.delete();
+    _delegate = null;
   }
 
   Interpreter _requireInterpreter() {

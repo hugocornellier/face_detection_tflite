@@ -25,13 +25,13 @@ const _faceDetectionTfliteHuggingface = ModelHost(
   id: 'huggingface',
   label: 'Hugging Face',
   base:
-      'https://huggingface.co/hugocornellier/face_detection_tflite-models/resolve/bab8d9181edf24432bf2dd121f557d6f8289a1ef',
+      'https://huggingface.co/hugocornellier/face_detection_tflite-models/resolve/96674022f2dc9166b940e19d17408c50b320bb6a',
 );
 const _faceDetectionTfliteHuggingfaceWeb = ModelHost(
   id: 'huggingface',
   label: 'Hugging Face',
   base:
-      'https://huggingface.co/hugocornellier/face_detection_tflite-models/resolve/bab8d9181edf24432bf2dd121f557d6f8289a1ef',
+      'https://huggingface.co/hugocornellier/face_detection_tflite-models/resolve/96674022f2dc9166b940e19d17408c50b320bb6a',
 );
 
 /// Every model file face_detection_tflite can load, where it is hosted and which API
@@ -170,8 +170,14 @@ const ModelManifest faceDetectionTfliteModelManifest = ModelManifest(
           'Intel face-reidentification-retail-0095: 256-value face embeddings for recognition and matching.',
       package: 'face_detection_tflite',
       version: 'models-v2',
-      nativeHosts: [_faceDetectionTfliteGithub],
-      webHosts: [_faceDetectionTfliteGithubWeb],
+      nativeHosts: [
+        _faceDetectionTfliteGithub,
+        _faceDetectionTfliteHuggingface,
+      ],
+      webHosts: [
+        _faceDetectionTfliteGithubWeb,
+        _faceDetectionTfliteHuggingfaceWeb,
+      ],
     ),
     ModelFile(
       name: 'iris_landmark.tflite',

@@ -7,9 +7,9 @@ Version 2.0. See LICENSE.
 The model files this package uses are not part of the pub.dev package. They are
 published as assets of the models-v2 release
 (https://github.com/hugocornellier/face_detection_tflite/releases/tag/models-v2)
-and, except intel0095_float32.tflite, mirrored at
+and mirrored at
 https://huggingface.co/hugocornellier/face_detection_tflite-models
-(commit bab8d9181edf24432bf2dd121f557d6f8289a1ef). Apps that bundle or
+(commit 96674022f2dc9166b940e19d17408c50b320bb6a). Apps that bundle or
 download them must keep the notices below.
 
 --------------------------------------------------------------------------------
@@ -84,5 +84,7 @@ data-protection duties whatever the model licence says. It is loaded only
 when an app calls a face embedding method.
 
 It replaces mobilefacenet.tflite (sirius-ai/MobileFaceNet_TF, trained on
-InsightFace MS1M-V2, non-commercial research use only), which this package no
-longer uses or publishes.
+InsightFace MS1M-V2, non-commercial research use only). Version 7.0.0 and
+later of this package do not use that file. Versions 4.3.0 to 6.10.2 contain
+and use it, and it is still attached to the older GitHub releases "models" and
+"models-v1": treat it there as non-commercial research use only.

@@ -265,6 +265,7 @@ jobs:
             embedding_match_test.dart
             gpu_delegate_test.dart
             error_recovery_test.dart
+            bad_image_test.dart
             edge_cases_test.dart
             all_model_variants_test.dart
             concurrency_stress_test.dart
@@ -291,13 +292,10 @@ jobs:
             # Retry to ride out the flaky macOS integration-harness issue
             # "Failed to foreground app; open returned 1".
             ok=0
-            last=""
             for attempt in 1 2 3; do
               pkill -9 -f "face_detection_tflite_example" 2>/dev/null || true
               sleep 2
-              last=$(flutter test "integration_test/$f" -d macos 2>&1) && rc=0 || rc=$?
-              echo "$last"
-              if [ "$rc" -eq 0 ]; then
+              if python3 ../.github/scripts/integration_test.py "integration_test/$f" -d macos; then
                 ok=1
                 break
               fi
@@ -305,20 +303,17 @@ jobs:
             done
             if [ "$ok" -ne 1 ]; then
               # GitHub's macOS runners are GPU-less. The GPU/Metal delegate
-              # path can't run reliably there: it either surfaces "failed
-              # precondition", or crashes/exits non-zero even when the tests
-              # themselves pass (gpu_delegate's test 2 dies mid-run -> "1 test
-              # passed"; performance_config's count varies 8/9 with a non-zero
-              # exit). Both hit stable and beta at random and pass on
-              # GPU-equipped machines (8/8 clean locally). These two are the
-              # only GPU-exercising files in the list, so quarantine them on
-              # macOS: they still run and report, but do not gate. Every
-              # non-GPU file still hard-fails.
+              # path can't run reliably there: it surfaces "failed precondition"
+              # or the app dies before its tests have finished, on stable and
+              # beta at random. Both files pass on GPU-equipped machines (8/8
+              # clean locally). These two are the only GPU-exercising files in
+              # the list, so quarantine them on macOS: they still run and
+              # report, but do not gate. Every other file still hard-fails.
               case "$f" in
                 gpu_delegate_test.dart|performance_config_test.dart) gpu_flaky=1 ;;
                 *) gpu_flaky=0 ;;
               esac
-              if printf '%s' "$last" | grep -q 'failed precondition' || [ "$gpu_flaky" -eq 1 ]; then
+              if [ "$gpu_flaky" -eq 1 ]; then
                 echo "::warning::$f failed after retries on the macOS runner (known headless-GPU flakiness) - not failing the job"
               else
                 FAILED+=("$f")
@@ -395,7 +390,13 @@ jobs:
       # and always failed to link. Install the pods first.
       - name: Set up CocoaPods before the first build
         working-directory: example
-        run: flutter build ios --config-only --debug --simulator
+        run: |
+          for try in 1 2 3; do
+            flutter build ios --config-only --debug --simulator && break
+            if [ "$try" -eq 3 ]; then echo "::error::CocoaPods setup failed 3 times"; exit 1; fi
+            echo "::warning::CocoaPods setup attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
 
       - name: Boot iOS simulator
         run: |
@@ -423,38 +424,23 @@ jobs:
           # stream is connected (flutter_litert's scripts/ios_simulator_launch).
           launch_gate="$GITHUB_WORKSPACE/.github/scripts/ios_simulator_launch"
           export IOS_LAUNCH_GATE_LOG="$RUNNER_TEMP/ios-launch-gate.log"
-          for test_file in face_detection_integration_test.dart model_loading_integration_test.dart; do
+          for test_file in face_detection_integration_test.dart model_loading_integration_test.dart bad_image_test.dart; do
           attempt_timeout=2400
           max=5
-          poll=5
           ok=0
           for attempt in $(seq 1 "$max"); do
-            log="$RUNNER_TEMP/ios-$test_file-attempt-$attempt.log"
-            rm -f "$log"
             echo "::group::iOS $test_file (attempt $attempt/$max)"
             rm -f "$IOS_LAUNCH_GATE_LOG"
-            PATH="$launch_gate:$PATH" flutter test "integration_test/$test_file" \
-              -d "$SIMULATOR_UDID" --timeout 600s > "$log" 2>&1 &
-            pid=$!
-            verdict=""
-            elapsed=0
-            while [ "$elapsed" -lt "$attempt_timeout" ]; do
-              if grep -qaiE "(unable to start the app|could not build the application|failed to (install|launch|foreground)|error waiting for a debug connection|lost connection to device|no devices found|no supported devices|(^|[^0-9])0 tests? passed)" "$log"; then verdict="infra"; break; fi
-              if grep -qaiE "([1-9][0-9]* tests? failed|some tests failed|passed, [1-9][0-9]* failed)" "$log"; then verdict="testfail"; break; fi
-              if grep -qaE "([1-9][0-9]* tests? passed|All tests passed)" "$log"; then verdict="pass"; break; fi
-              kill -0 "$pid" 2>/dev/null || { verdict="exited"; break; }
-              sleep "$poll"; elapsed=$((elapsed+poll))
-            done
-            kill -TERM "$pid" 2>/dev/null; sleep 30; kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
-            cat "$log"
+            PATH="$launch_gate:$PATH" python3 ../.github/scripts/integration_test.py --limit="$attempt_timeout" \
+              "integration_test/$test_file" \
+              -d "$SIMULATOR_UDID" --timeout 600s
+            rc=$?
             cat "$IOS_LAUNCH_GATE_LOG" 2>/dev/null
             echo "::endgroup::"
-            # Authoritative: flutter prints its success summary only when the whole
-            # suite passed, so a clean pass in the log wins over any timeout/exit verdict.
-            if grep -qaE "([1-9][0-9]* tests? passed|All tests passed)" "$log" && ! grep -qaiE "(unable to start the app|could not build the application|failed to (install|launch|foreground)|error waiting for a debug connection|lost connection to device|no devices found|no supported devices|(^|[^0-9])0 tests? passed|[1-9][0-9]* tests? failed|some tests failed|passed, [1-9][0-9]* failed)" "$log"; then verdict="pass"; fi
-            if [ "$verdict" = "pass" ]; then echo "iOS $test_file passed on attempt $attempt"; ok=1; break; fi
-            if [ "$verdict" = "testfail" ]; then echo "::error::iOS real test failure on attempt $attempt"; exit 1; fi
-            echo "::warning::iOS attempt $attempt flaked ($verdict); retrying with a fresh simulator"
+            if [ "$rc" -eq 0 ]; then echo "iOS $test_file passed on attempt $attempt"; ok=1; break; fi
+            if [ "$rc" -eq 1 ]; then echo "::error::iOS real test failure on attempt $attempt"; exit 1; fi
+            # The app did not start, or died before its tests had finished.
+            echo "::warning::iOS attempt $attempt did not finish; retrying with a fresh simulator"
             if [ "$attempt" -lt "$max" ]; then
               xcrun simctl shutdown "$SIMULATOR_UDID" 2>/dev/null || true
               xcrun simctl erase "$SIMULATOR_UDID" 2>/dev/null || true
@@ -552,12 +538,9 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/run-android-tests.sh" <<'BASH'
           #!/usr/bin/env bash
-          set -u
+          set -uo pipefail
           # Run tests one file at a time so memory is reclaimed between files
           # (the runner has previously hung mid-suite when running them together).
-          # Flutter Android integration tests may exit non-zero even when all
-          # tests pass (app process teardown issue). Check actual test output
-          # instead of relying on the exit code.
           TEST_FILES=(
             opencv_helpers_test.dart
             performance_config_test.dart
@@ -569,6 +552,7 @@ jobs:
             embedding_match_test.dart
             gpu_delegate_test.dart
             error_recovery_test.dart
+            bad_image_test.dart
             edge_cases_test.dart
             all_model_variants_test.dart
             concurrency_stress_test.dart
@@ -591,12 +575,7 @@ jobs:
             "$ADB" -s emulator-5554 shell am force-stop com.hugocornellier.face_detection_tflite_example 2>/dev/null || true
             sleep 2
             LOG="$RUNNER_TEMP/$f.log"
-            flutter test "integration_test/$f" -d emulator-5554 2>&1 | tee "$LOG" || true
-            # The test reporter prints "N tests passed, M failed." without
-            # "Some tests failed", so a passed count alone is not a pass.
-            if grep -q "Some tests failed" "$LOG" || \
-               grep -qE "(passed, [1-9][0-9]* failed|[1-9][0-9]* tests? failed)" "$LOG" || \
-               ! grep -qE "(All tests passed|[1-9][0-9]* tests? passed)" "$LOG"; then
+            if ! python3 ../.github/scripts/integration_test.py "integration_test/$f" -d emulator-5554 2>&1 | tee "$LOG"; then
               FAILED+=("$f")
               echo "::error::FAILED: $f"
             fi
@@ -804,13 +783,10 @@ jobs:
             sleep 30
           done
 
-      # Flutter desktop integration tests may exit non-zero even when all
-      # tests pass (app process teardown issue). Pipe output through tee and
-      # check the actual test output instead of relying on the exit code.
       - name: Run integration tests (sequential, one file at a time)
         working-directory: example
         run: |
-          set -e
+          set -eo pipefail
           TEST_FILES=(
             opencv_helpers_test.dart
             performance_config_test.dart
@@ -822,6 +798,7 @@ jobs:
             embedding_match_test.dart
             gpu_delegate_test.dart
             error_recovery_test.dart
+            bad_image_test.dart
             edge_cases_test.dart
             all_model_variants_test.dart
             concurrency_stress_test.dart
@@ -842,12 +819,7 @@ jobs:
             echo "========================================="
             pkill -9 -f "face_detection_tflite_example" 2>/dev/null || true
             sleep 2
-            flutter test "integration_test/$f" -d linux 2>&1 | tee "$RUNNER_TEMP/$f.log" || true
-            # The test reporter prints "N tests passed, M failed." without
-            # "Some tests failed", so a passed count alone is not a pass.
-            if grep -q "Some tests failed" "$RUNNER_TEMP/$f.log" || \
-               grep -qE "(passed, [1-9][0-9]* failed|[1-9][0-9]* tests? failed)" "$RUNNER_TEMP/$f.log" || \
-               ! grep -qE "(All tests passed|[1-9][0-9]* tests? passed)" "$RUNNER_TEMP/$f.log"; then
+            if ! python3 ../.github/scripts/integration_test.py "integration_test/$f" -d linux 2>&1 | tee "$RUNNER_TEMP/$f.log"; then
               FAILED+=("$f")
               echo "::error::FAILED: $f"
             fi
@@ -966,6 +938,7 @@ jobs:
             embedding_match_test.dart
             gpu_delegate_test.dart
             error_recovery_test.dart
+            bad_image_test.dart
             edge_cases_test.dart
             all_model_variants_test.dart
             concurrency_stress_test.dart
@@ -988,7 +961,7 @@ jobs:
             sleep 2
             # Windows runners are slow enough that the 30s default per-test
             # timeout trips on the heavier CompiledModel comparisons.
-            if ! flutter test "integration_test/$f" -d windows --timeout 600s; then
+            if ! python ../.github/scripts/integration_test.py "integration_test/$f" -d windows --timeout 600s; then
               FAILED+=("$f")
               echo "::error::FAILED: $f"
             fi

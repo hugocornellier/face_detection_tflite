@@ -308,7 +308,7 @@ class IrisLandmark with _TfliteModelDisposable {
     Map<String, Object> msg;
     try {
       iris = await IrisLandmark.createFromFile(modelPath);
-      eye = cv.imdecode(eyeCropBytes, cv.IMREAD_COLOR);
+      eye = _decodeImageBytes(eyeCropBytes);
       if (eye.isEmpty) {
         msg = {'ok': false, 'err': 'decode_failed'};
       } else {

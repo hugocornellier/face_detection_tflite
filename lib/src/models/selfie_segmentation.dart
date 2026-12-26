@@ -492,7 +492,8 @@ class SelfieSegmentation with _TfliteModelDisposable {
   ///
   /// Throws [SegmentationException] on:
   /// - Empty Mat ([SegmentationError.imageDecodeFailed])
-  /// - Image smaller than 16x16 ([SegmentationError.imageTooSmall])
+  /// - Image smaller than 16x16, or too thin to scale to the model's input
+  ///   ([SegmentationError.imageTooSmall])
   /// - Inference failure ([SegmentationError.inferenceFailed])
   ///
   /// Example:
@@ -519,6 +520,12 @@ class SelfieSegmentation with _TfliteModelDisposable {
         SegmentationError.imageTooSmall,
         'Mat ${image.cols}x${image.rows} is smaller than minimum '
         '${kMinSegmentationInputSize}x$kMinSegmentationInputSize',
+      );
+    }
+    if (!_canLetterbox(image.cols, image.rows, _inW, _inH)) {
+      throw SegmentationException(
+        SegmentationError.imageTooSmall,
+        'Mat ${image.cols}x${image.rows} is too thin to scale to ${_inW}x$_inH',
       );
     }
 
@@ -595,7 +602,7 @@ class SelfieSegmentation with _TfliteModelDisposable {
   }) async {
     final cv.Mat mat;
     try {
-      mat = cv.imdecode(imageBytes, cv.IMREAD_COLOR);
+      mat = _decodeImageBytes(imageBytes);
     } catch (e) {
       throw SegmentationException(
         SegmentationError.imageDecodeFailed,

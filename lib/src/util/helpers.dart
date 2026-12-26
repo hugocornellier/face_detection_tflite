@@ -70,10 +70,12 @@ mixin _TfliteModelDisposable {
   void _doDispose() {
     if (_disposed) return;
     _disposed = true;
-    _delegate?.delete();
-    _delegate = null;
     _iso?.close();
     _itp?.close();
+    // The delegate must outlive the interpreter: closing the interpreter still
+    // calls into it.
+    _delegate?.delete();
+    _delegate = null;
   }
 
   Future<void> _doDisposeAsync() async {
@@ -285,6 +287,34 @@ SSDAnchorOptions testOptsFor(FaceDetectionModel m) => ssdOptionsFor(m);
 @visibleForTesting
 String testNameFor(FaceDetectionModel m) => faceDetectionModelFile(m);
 
+/// Decodes encoded image [bytes] to a BGR [cv.Mat]. An empty Mat means that
+/// they are not an image OpenCV can read.
+///
+/// Empty [bytes] never reach OpenCV, which throws a C++ exception for them.
+/// With the Linux engine of Flutter 3.50 any C++ exception ends the whole app,
+/// see https://github.com/flutter/flutter/issues/196402.
+cv.Mat _decodeImageBytes(Uint8List bytes) =>
+    bytes.isEmpty ? cv.Mat.empty() : cv.imdecode(bytes, cv.IMREAD_COLOR);
+
+/// Whether an image of [width] x [height] pixels can be scaled to fit
+/// [outW] x [outH]. False when it has no pixels, or is so thin that its short
+/// side would become 0 pixels, a size `cv.resize` refuses with a C++
+/// exception (see [_decodeImageBytes]).
+bool _canLetterbox(int width, int height, int outW, int outH) {
+  if (width < 1 || height < 1) return false;
+  final LetterboxParams p = computeLetterboxParams(
+    srcWidth: width,
+    srcHeight: height,
+    targetWidth: outW,
+    targetHeight: outH,
+  );
+  return p.newWidth >= 1 && p.newHeight >= 1;
+}
+
+Never _throwUnusableSize(int width, int height) => throw StateError(
+  'The image is empty or too thin: $width x $height pixels.',
+);
+
 /// Converts a cv.Mat image to a normalized tensor with letterboxing.
 ///
 /// This function performs aspect-preserving resize with black padding
@@ -299,6 +329,9 @@ String testNameFor(FaceDetectionModel m) => faceDetectionModelFile(m);
 /// - Normalized float32 tensor in NHWC format
 /// - Padding information needed to reverse the letterbox transformation
 ///
+/// Throws a [StateError] when [src] is empty, or so thin that its short side
+/// would become 0 pixels (see [_canLetterbox]).
+///
 /// Note: The input cv.Mat is NOT disposed by this function.
 ImageTensor convertImageToTensor(
   cv.Mat src, {
@@ -308,6 +341,7 @@ ImageTensor convertImageToTensor(
 }) {
   final int inW = src.cols;
   final int inH = src.rows;
+  if (!_canLetterbox(inW, inH, outW, outH)) _throwUnusableSize(inW, inH);
 
   final LetterboxParams lbp = computeLetterboxParams(
     srcWidth: inW,
@@ -476,21 +510,31 @@ cv.Mat matFromPackedLayout(
 /// OpenCV primitives. Equivalent to the previous inline conversion: for
 /// 4-channel frames it resizes/rotates before dropping alpha; for packed YUV it
 /// colour-converts first (the packed layout can't be resized).
+///
+/// Throws a [StateError] when the frame has no pixels, or is so thin that
+/// scaling it to [maxDim] would make its short side 0 pixels.
 cv.Mat cameraFrameToBgrMat(CameraFrame frame, {int? maxDim}) {
   final CameraFrameDecodePlan plan = frame.decodePlan();
+  if (plan.visibleWidth < 1 || plan.visibleHeight < 1) {
+    _throwUnusableSize(plan.visibleWidth, plan.visibleHeight);
+  }
   final cv.Mat source = matFromPackedLayout(
     plan.sourceLayout,
     frame.bytes,
     plan.sourceLayout.channels == 4 ? cv.MatType.CV_8UC4 : cv.MatType.CV_8UC1,
   );
 
+  cv.Mat shrink(cv.Mat m, int maxDim) {
+    final double scale = maxDim / (m.cols > m.rows ? m.cols : m.rows);
+    final int width = (m.cols * scale).toInt();
+    final int height = (m.rows * scale).toInt();
+    if (width < 1 || height < 1) _throwUnusableSize(m.cols, m.rows);
+    return cv.resize(m, (width, height), interpolation: cv.INTER_LINEAR);
+  }
+
   cv.Mat maybeResize(cv.Mat m) {
     if (maxDim == null || (m.cols <= maxDim && m.rows <= maxDim)) return m;
-    final double scale = maxDim / (m.cols > m.rows ? m.cols : m.rows);
-    final cv.Mat resized = cv.resize(m, (
-      (m.cols * scale).toInt(),
-      (m.rows * scale).toInt(),
-    ), interpolation: cv.INTER_LINEAR);
+    final cv.Mat resized = shrink(m, maxDim);
     m.dispose();
     return resized;
   }
@@ -527,13 +571,7 @@ cv.Mat cameraFrameToBgrMat(CameraFrame frame, {int? maxDim}) {
           : source;
 
       if (maxDim != null && (current.cols > maxDim || current.rows > maxDim)) {
-        final double scale =
-            maxDim /
-            (current.cols > current.rows ? current.cols : current.rows);
-        final cv.Mat resized = cv.resize(current, (
-          (current.cols * scale).toInt(),
-          (current.rows * scale).toInt(),
-        ), interpolation: cv.INTER_LINEAR);
+        final cv.Mat resized = shrink(current, maxDim);
         if (!identical(current, source)) current.dispose();
         current = resized;
       }
