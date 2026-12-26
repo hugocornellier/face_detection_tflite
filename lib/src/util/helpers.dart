@@ -70,10 +70,12 @@ mixin _TfliteModelDisposable {
   void _doDispose() {
     if (_disposed) return;
     _disposed = true;
-    _delegate?.delete();
-    _delegate = null;
     _iso?.close();
     _itp?.close();
+    // The delegate must outlive the interpreter: closing the interpreter still
+    // calls into it.
+    _delegate?.delete();
+    _delegate = null;
   }
 
   Future<void> _doDisposeAsync() async {
