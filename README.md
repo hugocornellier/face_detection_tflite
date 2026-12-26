@@ -658,9 +658,13 @@ The Dart code in this package is Apache 2.0 (see [`LICENSE`](LICENSE)). The mode
   Intel's OpenVINO IR (release 2023.0, FP32) to cosine similarity 0.99994 or
   better on LFW face crops.
 - It replaces `mobilefacenet.tflite` (the sirius-ai/MobileFaceNet_TF checkpoint
-  trained on InsightFace MS1M-V2, non-commercial research use only), which is
-  no longer used or published by this package. Embeddings from the old and new
-  model are not comparable: re-enrol stored faces.
+  trained on InsightFace MS1M-V2, non-commercial research use only). Version
+  7.0.0 and later do not use that file. Versions 4.3.0 to 6.10.2 contain and
+  use it, and it is still attached to the older GitHub releases
+  [`models`](https://github.com/hugocornellier/face_detection_tflite/releases/tag/models)
+  and [`models-v1`](https://github.com/hugocornellier/face_detection_tflite/releases/tag/models-v1):
+  treat it there as non-commercial research use only. Embeddings from the old
+  and new model are not comparable: re-enrol stored faces.
 - **Not loaded unless you use it.** The embedding model is never downloaded,
   bundled or loaded unless your app calls an embedding method
   (`getFaceEmbedding`, `getFaceEmbeddings`, `getFaceEmbeddingFromMat`,

@@ -88,8 +88,10 @@ data-protection duties whatever the model licence says. It is loaded only
 when an app calls a face embedding method.
 
 It replaces mobilefacenet.tflite (sirius-ai/MobileFaceNet_TF, trained on
-InsightFace MS1M-V2, non-commercial research use only), which this package no
-longer uses or publishes.
+InsightFace MS1M-V2, non-commercial research use only). Version 7.0.0 and
+later of this package do not use that file. Versions 4.3.0 to 6.10.2 contain
+and use it, and it is still attached to the older GitHub releases "models" and
+"models-v1": treat it there as non-commercial research use only.
 ''';
 
 bool _faceModelNoticeRegistered = false;
